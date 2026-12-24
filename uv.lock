@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-17T08:56:32.896546Z"
+exclude-newer = "2026-12-17T09:36:36.498826Z"
 exclude-newer-span = "P7D"
 
 [[package]]
@@ -119,7 +119,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "array-type", git = "https://github.com/ry-yoshida-dev/ArrayType.git" },
-    { name = "camera-parameter", git = "https://github.com/ry-yoshida-dev/CameraParameter.git?rev=v0.3.0" },
+    { name = "camera-parameter", git = "https://github.com/ry-yoshida-dev/CameraParameter.git?rev=v0.3.1" },
     { name = "handedness-rotation", git = "https://github.com/ry-yoshida-dev/HandednessRotation.git?rev=v0.1.0" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "rotation", git = "https://github.com/ry-yoshida-dev/Rotation.git" },
@@ -137,8 +137,8 @@ dev = [
 
 [[package]]
 name = "camera-parameter"
-version = "0.3.0"
-source = { git = "https://github.com/ry-yoshida-dev/CameraParameter.git?rev=v0.3.0#3bcd99c5e6d4ef7c03d117339391ed556aec5011" }
+version = "0.3.1"
+source = { git = "https://github.com/ry-yoshida-dev/CameraParameter.git?rev=v0.3.1#53c9d340984433664d47276ad3055278b93c62ae" }
 dependencies = [
     { name = "array-type" },
     { name = "cartesian-axis-3d" },

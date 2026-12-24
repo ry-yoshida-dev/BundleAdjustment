@@ -182,12 +182,10 @@ class BundleState:
             if layout.intrinsic_widths[index] == 0:
                 models.append(model)
                 continue
-            step = layout.intrinsic_step(camera_step, index)
-            # Camera models validate their parameters only by raising.
-            try:
-                models.append(model.with_parameters(model.parameters + step))
-            except ValueError:
+            parameters = model.parameters + layout.intrinsic_step(camera_step, index)
+            if not np.all(model.parameter_validity(parameters)):
                 return None
+            models.append(model.with_parameters(parameters))
         return BundleState(
             rotations=increments @ self.rotations,
             centers=self.centers + pose_step[:, 3:],
