@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-17T09:36:36.498826Z"
+exclude-newer = "2026-12-17T22:21:10.406191Z"
 exclude-newer-span = "P7D"
 
 [[package]]
@@ -526,12 +526,11 @@ wheels = [
 
 [[package]]
 name = "rotation"
-version = "0.0.1"
-source = { git = "https://github.com/ry-yoshida-dev/Rotation.git#5d7ee21e32a13d97cd82dfb0defbbc53ea168e0c" }
+version = "0.1.0"
+source = { git = "https://github.com/ry-yoshida-dev/Rotation.git#00c6116474ad082fcd1e0b69073afcbc045cbb9d" }
 dependencies = [
     { name = "array-type" },
     { name = "numpy" },
-    { name = "scipy" },
 ]
 
 [[package]]
