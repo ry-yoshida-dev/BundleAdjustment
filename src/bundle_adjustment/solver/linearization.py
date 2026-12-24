@@ -3,124 +3,165 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from array_type import BoolArray, FloatArray, IntegerArray
+from array_type import BoolArray, FloatArray
+from camera_parameter import DerivativeMethod
 
-from ..observations import Observations
 from ..robust_loss import RobustLoss
-from .batched import apply, last_axis_length
 from .bundle_state import BundleState
-from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
+from .observation_evaluation import ObservationEvaluation
+from .parameter_layout import ParameterLayout
+from .problem_structure import ProblemStructure
 
 
 @dataclass(frozen=True)
 class Linearization:
     """
-    Whitened and robustly weighted Jacobians and residuals of the used observations.
+    Whitened, robustly corrected Jacobians and residuals of the structure rows.
 
-    Each row v is one observation with weight w = ρ'(s): ``camera_jacobians`` A_v
-    = √w L J_camera, ``point_jacobians`` B_v = √w L J_point, and ``residuals`` b_v =
-    √w L r for the whitening matrix L and the reprojection error r. Gauss-Newton
-    steps solve ``Σ [A B]ᵀ [A B] Δ = −Σ [A B]ᵀ b``.
+    For the whitening matrix L, the whitened error e = L r, and s = |e|², the
+    corrector of Ceres (Triggs et al.) gives residuals ``ẽ = √ρ' / (1 − α) · e``
+    and Jacobians ``J̃ = √ρ' (I − α / s · e eᵀ) L J``, where α is the smaller root
+    of ``α²/2 − α − s ρ''/ρ' = 0`` when ρ'' > 0 and zero otherwise. Then
+    ``J̃ᵀ ẽ = ρ' Jᵀ Lᵀ e`` is the exact gradient and ``J̃ᵀ J̃`` the Gauss-Newton
+    model of the robust cost, positive semidefinite in both cases.
 
     Parameters
     ----------
-    camera_jacobians : FloatArray
-        A with shape (V, 2, n).
+    camera_jacobians : tuple[FloatArray, ...]
+        J̃ of each block group's slots, with shape (S_g, 2, w_g); pinned columns
+        are zero.
     point_jacobians : FloatArray
-        B with shape (V, 2, 3), zero for fixed points.
+        J̃ with respect to the point of the first E rows, with shape (E, 2, 3).
     residuals : FloatArray
-        b with shape (V, 2).
-    columns : IntegerArray
-        Camera columns of each row, with shape (V, n).
-    point_indices : IntegerArray
-        Point of each row, with shape (V,).
+        ẽ of each row, with shape (V, 2).
+    is_valid : BoolArray
+        Whether the derivatives of each row are valid, with shape (V,).
     """
 
-    camera_jacobians: FloatArray
+    camera_jacobians: tuple[FloatArray, ...]
     point_jacobians: FloatArray
     residuals: FloatArray
-    columns: IntegerArray
-    point_indices: IntegerArray
+    is_valid: BoolArray
 
     @classmethod
     def compute(
         cls,
         state: BundleState,
-        observations: Observations,
-        whitening: FloatArray,
+        evaluation: ObservationEvaluation,
+        structure: ProblemStructure,
         layout: ParameterLayout,
+        whitening: FloatArray,
         loss: RobustLoss,
-        active: BoolArray,
+        method: DerivativeMethod,
         relative_step: float,
     ) -> Linearization:
         """
-        Linearize the active observations at ``state``.
+        Linearize the structure rows at ``state``.
 
-        Observations whose projection cannot be differentiated are left out.
+        Parameters
+        ----------
+        state : BundleState
+            Parameters to linearize at.
+        evaluation : ObservationEvaluation
+            Evaluation of the structure rows at ``state``, reused here.
+        structure : ProblemStructure
+            Rows and blocks.
+        layout : ParameterLayout
+            Blocks of the camera parameters.
+        whitening : FloatArray
+            Whitening matrices of all observations, with shape (O, 2, 2).
+        loss : RobustLoss
+            Robust loss ρ.
+        method : DerivativeMethod
+            How camera models differentiate their projections.
+        relative_step : float
+            Relative step of central differences.
         """
-        camera_points = state.camera_points(observations)
-        models = state.intrinsic_indices[observations.image_indices]
-        width = layout.observation_width
-        count = observations.count
-        pixels = np.zeros((count, 2), dtype=np.float64)
-        camera_derivatives = np.zeros((count, 2, 3), dtype=np.float64)
-        parameter_derivatives = np.zeros(
-            (count, 2, width - POSE_PARAMETER_COUNT), dtype=np.float64
-        )
-        is_used = np.zeros(count, dtype=np.bool_)
-        for index, model in enumerate(state.camera_models):
-            selected = active & np.equal(models, index)
-            if not np.any(selected):
+        row_count = structure.row_count
+        camera_points = evaluation.camera_points
+        point_derivatives = np.zeros((row_count, 2, 3), dtype=np.float64)
+        is_valid = np.array(evaluation.is_valid)
+        parameter_derivatives: list[FloatArray] = []
+        for index, (model, rows) in enumerate(
+            zip(state.camera_models, structure.intrinsic_rows, strict=True)
+        ):
+            free = layout.intrinsic_free[index]
+            if len(rows) == 0:
+                parameter_derivatives.append(
+                    np.zeros((0, 2, int(np.count_nonzero(free))), dtype=np.float64)
+                )
                 continue
-            jacobians = model.jacobians(camera_points[selected], relative_step)
-            projected = model.project(camera_points[selected])
-            pixels[selected] = projected.pixels
-            camera_derivatives[selected] = jacobians.points
-            parameter_count = last_axis_length(jacobians.parameters)
-            parameter_derivatives[selected, :, :parameter_count] = jacobians.parameters
-            is_used[selected] = jacobians.is_valid & projected.is_valid
-        rows = np.flatnonzero(is_used)
-        images = observations.image_indices[rows]
-        points = observations.point_indices[rows]
-        derivatives = camera_derivatives[rows]
-        point_jacobians = derivatives @ state.rotations[images]
-        camera_jacobians = np.concatenate(
+            jacobians = model.jacobians(
+                camera_points[rows], method=method, relative_step=relative_step
+            )
+            point_derivatives[rows] = jacobians.points
+            is_valid[rows] &= jacobians.is_valid
+            parameter_derivatives.append(jacobians.parameters[:, :, free])
+        is_valid &= np.all(np.isfinite(point_derivatives), axis=(1, 2))
+        errors = evaluation.errors
+        corrector, residuals = cls._corrector(errors, loss)
+        row_whitening = corrector @ whitening[structure.rows]
+        corrected = row_whitening @ point_derivatives
+        rotated = corrected @ state.rotations[structure.row_images]
+        pose_group = structure.groups[0]
+        pose_rows = pose_group.slot_rows
+        pose_jacobians = np.concatenate(
             [
-                -derivatives @ cls._cross_matrices(camera_points[rows]),
-                -point_jacobians,
-                parameter_derivatives[rows],
+                np.cross(camera_points[pose_rows, np.newaxis, :], corrected[pose_rows]),
+                -rotated[pose_rows],
             ],
             axis=2,
         )
-        point_jacobians = np.where(
-            layout.free_points[points][:, np.newaxis, np.newaxis], point_jacobians, 0.0
-        )
-        row_whitening = whitening[rows]
-        errors = apply(row_whitening, pixels[rows] - observations.pixels[rows])
-        squared_norms: FloatArray = np.sum(errors * errors, axis=1)
-        roots = np.sqrt(loss.weights(squared_norms))
-        scale = roots[:, np.newaxis, np.newaxis] * row_whitening
+        pose_jacobians *= layout.pose_free[structure.row_images[pose_rows]][
+            :, np.newaxis, :
+        ]
+        camera_jacobians = [pose_jacobians]
+        for group, members in zip(
+            structure.groups[1:], layout.width_groups, strict=True
+        ):
+            camera_jacobians.append(
+                row_whitening[group.slot_rows]
+                @ np.concatenate([parameter_derivatives[index] for index in members])
+            )
+        for group_jacobians, group in zip(
+            camera_jacobians, structure.groups, strict=True
+        ):
+            is_valid[group.slot_rows] &= np.all(
+                np.isfinite(group_jacobians), axis=(1, 2)
+            )
         return cls(
-            camera_jacobians=scale @ camera_jacobians,
-            point_jacobians=scale @ point_jacobians,
-            residuals=roots[:, np.newaxis] * errors,
-            columns=layout.observation_columns(images, state.intrinsic_indices),
-            point_indices=points,
+            camera_jacobians=tuple(camera_jacobians),
+            point_jacobians=rotated[: structure.eliminated_count],
+            residuals=residuals,
+            is_valid=is_valid,
         )
-
-    @property
-    def row_count(self) -> int:
-        """Return the number of used observations V."""
-        return len(self.residuals)
 
     @staticmethod
-    def _cross_matrices(vectors: FloatArray) -> FloatArray:
-        """Return the matrices [v]× with ``[v]× u = v × u``, with shape (V, 3, 3)."""
-        matrices = np.zeros((len(vectors), 3, 3), dtype=np.float64)
-        matrices[:, 0, 1] = -vectors[:, 2]
-        matrices[:, 0, 2] = vectors[:, 1]
-        matrices[:, 1, 0] = vectors[:, 2]
-        matrices[:, 1, 2] = -vectors[:, 0]
-        matrices[:, 2, 0] = -vectors[:, 1]
-        matrices[:, 2, 1] = vectors[:, 0]
-        return matrices
+    def _corrector(
+        errors: FloatArray, loss: RobustLoss
+    ) -> tuple[FloatArray, FloatArray]:
+        """
+        Return the corrector matrices (V, 2, 2) and the corrected residuals (V, 2).
+
+        The matrices map whitened Jacobians to corrected ones.
+        """
+        squared_norms: FloatArray = np.sum(errors * errors, axis=1)
+        first = loss.weights(squared_norms)
+        second = loss.second_derivatives(squared_norms)
+        root = np.sqrt(np.maximum(first, 0.0))
+        is_corrected = (squared_norms > 0.0) & (second > 0.0) & (first > 0.0)
+        ratio = np.divide(second, first, out=np.zeros_like(second), where=is_corrected)
+        alpha = np.where(
+            is_corrected, 1.0 - np.sqrt(1.0 + 2.0 * squared_norms * ratio), 0.0
+        )
+        alpha_over_norm = np.divide(
+            alpha, squared_norms, out=np.zeros_like(alpha), where=is_corrected
+        )
+        corrector = -alpha_over_norm[:, np.newaxis, np.newaxis] * (
+            errors[:, :, np.newaxis] * errors[:, np.newaxis, :]
+        )
+        corrector[:, 0, 0] += 1.0
+        corrector[:, 1, 1] += 1.0
+        corrector *= root[:, np.newaxis, np.newaxis]
+        residuals = (root / (1.0 - alpha))[:, np.newaxis] * errors
+        return corrector, residuals

@@ -1,4 +1,4 @@
-"""Batched linear algebra with typed results, for stacks of small matrices."""
+"""Batched linear algebra and conversions with typed results, for stacks of small matrices."""
 
 from __future__ import annotations
 
@@ -18,17 +18,9 @@ def apply(matrices: FloatArray, vectors: FloatArray) -> FloatArray:
     return (matrices @ vectors[..., np.newaxis])[..., 0]
 
 
-def gram(first: FloatArray, second: FloatArray) -> FloatArray:
-    """Return ``first.T @ second`` for each matrix: (..., k, i), (..., k, j) -> (..., i, j)."""
-    return transposed(first) @ second
-
-
-def accumulate(indices: IntegerArray, values: FloatArray, size: int) -> FloatArray:
-    """Sum ``values`` into a vector of length ``size`` at ``indices`` of the same shape."""
-    return cast(
-        FloatArray,
-        np.bincount(indices.ravel(), weights=values.ravel(), minlength=size),
-    )
+def integers(array: IntegerArray) -> list[int]:
+    """Return the entries of an integer array as Python integers."""
+    return cast(list[int], array.tolist())
 
 
 def last_axis_length(array: FloatArray | IntegerArray) -> int:

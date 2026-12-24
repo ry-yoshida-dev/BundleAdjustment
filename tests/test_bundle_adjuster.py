@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
+from typing import cast
 
 import numpy as np
 import pytest
 from array_type import FloatArray
-from camera_parameter import SingleExtrinsic
+from camera_parameter import DerivativeMethod, SingleExtrinsic
 from handedness_rotation import SingleHandedRotation
 from rotation import Quaternion, RotationMatrix
 
 from bundle_adjustment import (
     BundleAdjuster,
     CauchyLoss,
+    InvalidObservationPolicy,
+    LinearSolver,
     Observations,
     ParameterMask,
+    Preconditioner,
     Reconstruction,
     TerminationReason,
 )
+from bundle_adjustment.solver import ParameterLayout
 
-from .conftest import RIGHT, Scene, perturbed
+from .conftest import RIGHT, Scene, make_scene, perturbed
 
 
 def _intrinsic_parameters(
@@ -149,13 +155,78 @@ class TestConvergence:
             result.reconstruction.points, scene.truth.points, atol=1e-12
         )
 
-    def test_gradient_tolerance_is_reached_at_a_minimum(self, scene: Scene) -> None:
-        """A loose gradient tolerance stops at the true scene before any step."""
-        result = BundleAdjuster(gradient_tolerance=1e-6).adjust(
-            scene.truth, scene.observations, scene.mask
-        )
+    def test_gradient_tolerance_is_relative_to_the_start(self, scene: Scene) -> None:
+        """The gradient tolerance stops once the gradient shrinks by its factor."""
+        result = BundleAdjuster(
+            gradient_tolerance=1e-4, function_tolerance=0.0, parameter_tolerance=0.0
+        ).adjust(perturbed(scene, seed=4), scene.observations, scene.mask)
         assert result.termination_reason is TerminationReason.GRADIENT_TOLERANCE
-        assert result.iteration_count == 0
+        assert result.iteration_count > 0
+
+    def test_default_tolerances_stop_early(self, scene: Scene) -> None:
+        """The Ceres-like defaults converge in a few iterations, not at the limit."""
+        result = BundleAdjuster().adjust(
+            perturbed(scene, seed=8), scene.observations, scene.mask
+        )
+        assert result.termination_reason.is_converged
+        assert result.iteration_count < 20
+
+    @pytest.mark.parametrize("linear_solver", list(LinearSolver))
+    def test_noisy_pixels(self, linear_solver: LinearSolver) -> None:
+        """With noise of the stated deviation the final cost is near half the redundancy."""
+        scene = make_scene(image_count=10, point_count=60, seed=11)
+        generator = np.random.default_rng(12)
+        pixels = scene.observations.pixels + generator.normal(
+            0.0, 0.5, scene.observations.pixels.shape
+        )
+        observations = Observations.isotropic(
+            scene.observations.image_indices,
+            scene.observations.point_indices,
+            pixels,
+            standard_deviation=0.5,
+        )
+        result = BundleAdjuster(linear_solver=linear_solver).adjust(
+            perturbed(scene, seed=13), observations, scene.mask
+        )
+        assert result.termination_reason.is_converged
+        redundancy = (
+            2 * observations.count
+            - ParameterLayout.from_mask(scene.mask).camera_parameter_count
+            - 3 * scene.truth.point_count
+        )
+        assert result.final_cost == pytest.approx(0.5 * redundancy, rel=0.15)
+
+
+class TestLinearSolvers:
+    @pytest.mark.parametrize("preconditioner", list(Preconditioner))
+    def test_iterative_reaches_the_dense_solution(
+        self, scene: Scene, preconditioner: Preconditioner
+    ) -> None:
+        """Both linear solvers converge to the same minimum."""
+        start = perturbed(scene, seed=14)
+        dense = BundleAdjuster(
+            function_tolerance=1e-14, parameter_tolerance=1e-14
+        ).adjust(start, scene.observations, scene.mask)
+        iterative = BundleAdjuster(
+            function_tolerance=1e-14,
+            parameter_tolerance=1e-14,
+            linear_solver=LinearSolver.ITERATIVE_SCHUR,
+            preconditioner=preconditioner,
+        ).adjust(start, scene.observations, scene.mask)
+        assert iterative.termination_reason.is_converged
+        np.testing.assert_allclose(
+            iterative.reconstruction.points, dense.reconstruction.points, atol=1e-7
+        )
+
+    def test_central_differences_reach_the_same_minimum(self, scene: Scene) -> None:
+        start = perturbed(scene, seed=15)
+        analytic = BundleAdjuster().adjust(start, scene.observations, scene.mask)
+        numeric = BundleAdjuster(
+            derivative_method=DerivativeMethod.CENTRAL_DIFFERENCE
+        ).adjust(start, scene.observations, scene.mask)
+        np.testing.assert_allclose(
+            numeric.reconstruction.points, analytic.reconstruction.points, atol=1e-6
+        )
 
 
 class TestObservations:
@@ -209,6 +280,70 @@ class TestObservations:
         assert np.all(np.isnan(result.residuals[-1:]))
         assert result.final_cost < 1e-12
 
+    @staticmethod
+    def _crossing_scene(
+        scene: Scene,
+    ) -> tuple[Reconstruction[RotationMatrix], Observations, ParameterMask]:
+        """
+        Return a start where one point lies in front of image 0 and the truth behind it.
+
+        Seven images see the point at its true position behind image 0 and pull
+        it there along image 0's optical axis, which makes image 0's observation
+        invalid midway.
+        """
+        truth = scene.truth
+        camera = truth.extrinsics[0]
+        axis = cast(FloatArray, camera.rotation_matrix[2])
+        behind = camera.camera_center - 0.3 * axis
+        front = camera.camera_center + 0.3 * axis
+        start = perturbed(scene, seed=1, scale=0.02)
+        reconstruction = Reconstruction(
+            intrinsics=start.intrinsics,
+            extrinsics=start.extrinsics,
+            intrinsic_indices=start.intrinsic_indices,
+            points=np.concatenate([start.points, front[np.newaxis]]),
+        )
+        extra = truth.point_count
+        images = np.arange(1, truth.image_count)
+        pixels = [
+            truth.camera(image).project(behind[np.newaxis]).pixels
+            for image in range(1, truth.image_count)
+        ]
+        pixels.append(reconstruction.camera(0).project(front[np.newaxis]).pixels)
+        observations = Observations.isotropic(
+            np.concatenate([scene.observations.image_indices, images, [0]]),
+            np.concatenate(
+                [scene.observations.point_indices, np.full(len(images) + 1, extra)]
+            ),
+            np.concatenate([scene.observations.pixels, np.concatenate(pixels)]),
+        )
+        mask = replace(scene.mask, points=np.ones(extra + 1, dtype=np.bool_))
+        return reconstruction, observations, mask
+
+    def test_crossing_a_camera_plane_does_not_stall(self, scene: Scene) -> None:
+        """The observation that becomes invalid is deactivated and the rest converges."""
+        start, observations, mask = self._crossing_scene(scene)
+        result = BundleAdjuster().adjust(start, observations, mask)
+        expected = np.zeros(observations.count, dtype=np.bool_)
+        expected[-1] = True
+        np.testing.assert_array_equal(result.is_deactivated, expected)
+        np.testing.assert_array_equal(result.is_used, ~expected)
+        assert result.termination_reason.is_converged
+        assert result.final_cost < 1e-10
+        np.testing.assert_allclose(
+            result.reconstruction.points[:-1], scene.truth.points, atol=1e-6
+        )
+        assert np.all(np.isnan(result.residuals[-1:]))
+
+    def test_rejecting_steps_stalls(self, scene: Scene) -> None:
+        """Rejecting every step that invalidates an observation stops short of the truth."""
+        start, observations, mask = self._crossing_scene(scene)
+        result = BundleAdjuster(
+            invalid_observation_policy=InvalidObservationPolicy.REJECT_STEP
+        ).adjust(start, observations, mask)
+        assert not np.any(result.is_deactivated)
+        assert result.final_cost > 1.0
+
     def test_rejects_mismatched_inputs(self, scene: Scene) -> None:
         observations = Observations.isotropic([99], [0], [[0.0, 0.0]])
         with pytest.raises(ValueError, match="image indices"):
@@ -235,6 +370,9 @@ class TestSettings:
             lambda: BundleAdjuster(gradient_tolerance=float("nan")),
             lambda: BundleAdjuster(initial_damping=0.0),
             lambda: BundleAdjuster(relative_step=-1e-6),
+            lambda: BundleAdjuster(max_linear_iterations=0),
+            lambda: BundleAdjuster(forcing_tolerance=1.0),
+            lambda: BundleAdjuster(min_gain_ratio=-0.1),
         ],
     )
     def test_rejects_invalid_settings(

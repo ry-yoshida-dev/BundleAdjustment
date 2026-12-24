@@ -1,248 +1,190 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import cast
 
 import numpy as np
-from array_type import BoolArray, FloatArray, IntegerArray
+from array_type import FloatArray
 
-from .batched import accumulate, apply, gram, last_axis_length, transposed
+from .batched import apply, transposed
+from .block_group import BlockGroup
 from .linearization import Linearization
+from .parameter_layout import ParameterLayout
+from .problem_structure import ProblemStructure
 
 _MIN_DIAGONAL = 1e-6
 _MAX_DIAGONAL = 1e32
-_MAX_CONDITION = 1e12
 
 
 @dataclass(frozen=True)
 class NormalEquations:
     """
-    Gauss-Newton normal equations, solved by eliminating the points.
+    Gauss-Newton normal equations of a linearization, in block form.
 
-    With camera block U, point blocks V_j, and coupling W, the Schur complement
-    ``S = U − Σ_j W_j V_j⁻¹ W_jᵀ`` is a dense C × C system, and each point's step
-    follows from the camera step by back-substitution. The coupling of two
-    observations of one point fills S, so its terms are summed over the pairs of
-    observations of each point, in chunks of bounded memory.
+    With the camera matrix U, the point matrices V_j, and the couplings W, the
+    normal matrix is ``[[U, W], [Wᵀ, V]]``. U is kept as its nonzero blocks, V as
+    one 3 × 3 block per eliminated point, and W as the couplings F of the items,
+    one per point and camera parameter block, so that every product later costs
+    work proportional to the observations.
 
     Parameters
     ----------
+    structure : ProblemStructure
+        Rows and blocks.
+    layout : ParameterLayout
+        Blocks of the camera parameters.
     linearization : Linearization
-        Rows of the used observations.
-    camera_matrix : FloatArray
-        U with shape (C + 1, C + 1), the last row and column the dummy column.
+        Jacobians and residuals of the rows.
+    normal_blocks : tuple[FloatArray, ...]
+        Nonzero blocks of U of each block pair, with shape (B_U, w_g, w_h).
     camera_gradient : FloatArray
-        −Σ Aᵀ b with shape (C + 1,).
+        Negative gradient ``−Σ J̃ᵀ ẽ`` of the camera parameters, (system size,).
+    camera_diagonal : FloatArray
+        Diagonal of U, with shape (system size,).
     point_matrices : FloatArray
-        V with shape (M, 3, 3).
+        V_j of the eliminated points, with shape (P_e, 3, 3).
     point_gradients : FloatArray
-        −Σ Bᵀ b with shape (M, 3).
-    couplings : FloatArray
-        Aᵀ B of each row, with shape (V, n, 3).
-    pair_first, pair_second : IntegerArray
-        Rows of every ordered pair of rows of one point, with shape (Q,).
-    chunk_entries : int
-        Most matrix entries computed at once.
+        Negative gradients of the eliminated points, with shape (P_e, 3).
+    couplings : tuple[FloatArray, ...]
+        Coupling F of each item of each block group, with shape (I_g, w_g, 3).
     """
 
+    structure: ProblemStructure
+    layout: ParameterLayout
     linearization: Linearization
-    camera_matrix: FloatArray
+    normal_blocks: tuple[FloatArray, ...]
     camera_gradient: FloatArray
+    camera_diagonal: FloatArray
     point_matrices: FloatArray
     point_gradients: FloatArray
-    couplings: FloatArray
-    pair_first: IntegerArray
-    pair_second: IntegerArray
-    chunk_entries: int
+    couplings: tuple[FloatArray, ...]
 
     @classmethod
     def build(
         cls,
         linearization: Linearization,
-        camera_parameter_count: int,
-        point_count: int,
-        chunk_entries: int,
+        structure: ProblemStructure,
+        layout: ParameterLayout,
     ) -> NormalEquations:
         """Accumulate the normal equations of ``linearization``."""
-        a = linearization.camera_jacobians
-        b = linearization.point_jacobians
         residuals = linearization.residuals
-        columns = linearization.columns
-        points = linearization.point_indices
-        size = camera_parameter_count + 1
-        width = last_axis_length(columns)
-        camera_matrix = np.zeros(size * size, dtype=np.float64)
-        rows_per_chunk = max(1, chunk_entries // max(width * width, 1))
-        for start in range(0, linearization.row_count, rows_per_chunk):
-            part = slice(start, start + rows_per_chunk)
-            flat = columns[part, :, np.newaxis] * size + columns[part, np.newaxis, :]
-            camera_matrix += accumulate(flat, gram(a[part], a[part]), size * size)
-        camera_gradient = accumulate(columns, -apply(transposed(a), residuals), size)
-        point_matrices = np.zeros((point_count, 3, 3), dtype=np.float64)
-        np.add.at(point_matrices, points, gram(b, b))
-        point_gradients = np.zeros((point_count, 3), dtype=np.float64)
-        np.add.at(point_gradients, points, -apply(transposed(b), residuals))
-        first, second = cls._pairs(points, point_count)
+        point_jacobians = linearization.point_jacobians
+        eliminated = structure.eliminated_count
+        camera_gradient = np.zeros(layout.system_size, dtype=np.float64)
+        couplings: list[FloatArray] = []
+        for group, jacobians in zip(
+            structure.groups, linearization.camera_jacobians, strict=True
+        ):
+            rows = group.slot_rows
+            transposed_jacobians = transposed(jacobians)
+            gradients = group.slot_block_sum.apply(
+                -apply(transposed_jacobians, residuals[rows])
+            )
+            camera_gradient[group.positions] = gradients
+            slots = group.eliminated_slots
+            slot_couplings = transposed_jacobians[slots] @ point_jacobians[rows[slots]]
+            couplings.append(
+                slot_couplings
+                if group.is_item_per_slot
+                else group.slot_item_sum.apply(slot_couplings)
+            )
+        normal_blocks: list[FloatArray] = []
+        camera_diagonal = np.zeros(layout.system_size, dtype=np.float64)
+        for pair in structure.pairs:
+            first = structure.groups[pair.first_group]
+            second = structure.groups[pair.second_group]
+            blocks = np.zeros(
+                (pair.normal.key_count, first.width, second.width), dtype=np.float64
+            )
+            pair.normal.accumulate(
+                blocks,
+                transposed(linearization.camera_jacobians[pair.first_group]),
+                transposed(linearization.camera_jacobians[pair.second_group]),
+                1.0,
+            )
+            if pair.is_diagonal:
+                camera_diagonal[first.positions[pair.normal_first_blocks]] = (
+                    np.diagonal(blocks, axis1=1, axis2=2)
+                )
+            normal_blocks.append(blocks)
+        transposed_points = transposed(point_jacobians)
         return cls(
+            structure=structure,
+            layout=layout,
             linearization=linearization,
-            camera_matrix=camera_matrix.reshape(size, size),
+            normal_blocks=tuple(normal_blocks),
             camera_gradient=camera_gradient,
-            point_matrices=point_matrices,
-            point_gradients=point_gradients,
-            couplings=gram(a, b),
-            pair_first=first,
-            pair_second=second,
-            chunk_entries=chunk_entries,
+            camera_diagonal=camera_diagonal,
+            point_matrices=structure.point_sum.apply(
+                transposed_points @ point_jacobians
+            ),
+            point_gradients=structure.point_sum.apply(
+                -apply(transposed_points, residuals[:eliminated])
+            ),
+            couplings=tuple(couplings),
         )
 
-    @property
-    def camera_parameter_count(self) -> int:
-        """Return the number C of free camera parameters."""
-        return len(self.camera_gradient) - 1
-
-    def gradient_norm(self) -> float:
+    def gradient_max_norm(self) -> float:
         """Return the largest magnitude of the gradient of the free parameters."""
         values = np.concatenate(
-            [
-                self.camera_gradient[:-1],
-                self.point_gradients.ravel(),
-                np.zeros(1, dtype=np.float64),
-            ]
+            [self.camera_gradient, self.point_gradients.ravel(), np.zeros(1)]
         )
         return float(np.linalg.norm(values, ord=np.inf))
 
-    def solve(self, damping: float) -> tuple[FloatArray, FloatArray, float] | None:
+    def diagonal_addition(self, damping: float) -> FloatArray:
         """
-        Return the Levenberg-Marquardt step and the cost decrease it predicts.
+        Return what the damping adds to the diagonal of U, with shape (system size,).
 
-        Each diagonal entry d of the normal matrix grows by ``damping * d``, with d
-        clamped below so that unobserved parameters stay solvable. The steps of the
-        cameras have shape (C,) and those of the points (M, 3); the decrease of the
-        linearized cost is ``0.5 · hᵀ (g + damping · D h)``. Returns None if the
-        reduced system is not positive definite.
+        Each diagonal entry d grows by ``damping · d``, with d clamped to
+        [1e-6, 1e32] as in Ceres so that unobserved parameters stay solvable.
+        Pinned entries get one, which makes their step exactly zero.
         """
-        count = self.camera_parameter_count
-        camera_matrix = np.array(self.camera_matrix[:count, :count])
-        camera_scaling = np.clip(
-            np.diagonal(camera_matrix), _MIN_DIAGONAL, _MAX_DIAGONAL
+        return np.where(
+            self.layout.is_pinned,
+            1.0,
+            damping * np.clip(self.camera_diagonal, _MIN_DIAGONAL, _MAX_DIAGONAL),
         )
-        camera_matrix[np.diag_indices(count)] += damping * camera_scaling
-        point_scaling = np.clip(
+
+    def point_diagonal_addition(self, damping: float) -> FloatArray:
+        """Return what the damping adds to the diagonals of V, with shape (P_e, 3)."""
+        return damping * np.clip(
             np.diagonal(self.point_matrices, axis1=1, axis2=2),
             _MIN_DIAGONAL,
             _MAX_DIAGONAL,
         )
-        damped_points = np.array(self.point_matrices)
-        damped_points[:, np.arange(3), np.arange(3)] += damping * point_scaling
-        inverse_points = np.linalg.inv(damped_points)
-        reduced, right_side = self._reduce(camera_matrix, inverse_points)
-        camera_step: FloatArray = np.zeros(0, dtype=np.float64)
-        if count > 0:
-            try:
-                _ = np.linalg.cholesky(reduced)
-            except np.linalg.LinAlgError:
-                return None
-            camera_step = np.linalg.solve(reduced, right_side)
-        point_step = self._point_step(camera_step, inverse_points)
-        predicted = 0.5 * (
-            float(camera_step @ self.camera_gradient[:count])
-            + float(np.sum(point_step * self.point_gradients))
-            + damping * float(np.sum(camera_scaling * camera_step**2))
-            + damping * float(np.sum(point_scaling * point_step**2))
-        )
-        return camera_step, point_step, predicted
 
-    def covariances(self, free_points: BoolArray) -> tuple[FloatArray, FloatArray]:
-        """
-        Return the covariance of the free camera parameters and of each point.
-
-        The camera covariance, with shape (C, C), is the pseudo-inverse of the
-        undamped reduced system, which equals its inverse when the gauge is fixed.
-        Point covariances, with shape (M, 3, 3), are zero for fixed points and NaN
-        for free points that the observations do not determine.
-        """
-        count = self.camera_parameter_count
-        conditions = cast(FloatArray, np.linalg.cond(self.point_matrices))
-        is_determined = np.isfinite(conditions) & np.less(conditions, _MAX_CONDITION)
-        inverse_points = np.linalg.pinv(self.point_matrices, hermitian=True)
-        reduced, _ = self._reduce(
-            np.array(self.camera_matrix[:count, :count]), inverse_points
-        )
-        camera_covariance = (
-            np.linalg.pinv(reduced, hermitian=True)
-            if count > 0
-            else np.zeros((0, 0), dtype=np.float64)
-        )
-        padded = np.zeros((count + 1, count + 1), dtype=np.float64)
-        padded[:count, :count] = camera_covariance
-        coupled = np.zeros_like(self.point_matrices)
-        columns = self.linearization.columns
-        points = self.linearization.point_indices
-        for first, second in self._pair_chunks():
-            blocks = padded[
-                columns[first][:, :, np.newaxis], columns[second][:, np.newaxis, :]
-            ]
-            terms = transposed(self.couplings[first]) @ blocks @ self.couplings[second]
-            np.add.at(coupled, points[first], terms)
-        point_covariances = inverse_points + inverse_points @ coupled @ inverse_points
-        point_covariances[free_points & ~is_determined] = np.nan
-        return camera_covariance, point_covariances
-
-    def _reduce(
-        self, camera_matrix: FloatArray, inverse_points: FloatArray
-    ) -> tuple[FloatArray, FloatArray]:
-        """Eliminate the points: return S (C, C) and its right side (C,)."""
-        count = self.camera_parameter_count
-        size = count + 1
-        columns = self.linearization.columns
-        points = self.linearization.point_indices
-        scaled = self.couplings @ inverse_points[points]
-        reduction = np.zeros(size * size, dtype=np.float64)
-        for first, second in self._pair_chunks():
-            blocks = scaled[first] @ transposed(self.couplings[second])
-            flat = (
-                columns[first][:, :, np.newaxis] * size
-                + columns[second][:, np.newaxis, :]
-            )
-            reduction += accumulate(flat, blocks, size * size)
-        reduced = camera_matrix - reduction.reshape(size, size)[:count, :count]
-        right_side = self.camera_gradient - accumulate(
-            columns, apply(scaled, self.point_gradients[points]), size
-        )
-        return reduced, right_side[:count]
-
-    def _point_step(
-        self, camera_step: FloatArray, inverse_points: FloatArray
+    def model_decreases(
+        self, camera_step: FloatArray, point_steps: FloatArray
     ) -> FloatArray:
-        """Back-substitute: ``Δp_j = V_j⁻¹ (g_j − Σ W_vᵀ Δc)``."""
-        padded = np.concatenate([camera_step, np.zeros(1, dtype=np.float64)])
-        columns = self.linearization.columns
-        transferred = apply(transposed(self.couplings), padded[columns])
-        right_side = np.array(self.point_gradients)
-        np.add.at(right_side, self.linearization.point_indices, -transferred)
-        return apply(inverse_points, right_side)
+        """
+        Return each row's decrease of the undamped linear model, with shape (V,).
 
-    def _pair_chunks(self) -> Iterator[tuple[IntegerArray, IntegerArray]]:
-        width = last_axis_length(self.linearization.columns)
-        pairs_per_chunk = max(1, self.chunk_entries // max(width * width, 1))
-        for start in range(0, len(self.pair_first), pairs_per_chunk):
-            part = slice(start, start + pairs_per_chunk)
-            yield self.pair_first[part], self.pair_second[part]
+        The decrease ``−ẽᵀ J̃h − |J̃h|² / 2`` of each row is exact for inexact steps,
+        and summing it over any rows gives the decrease predicted for them.
+
+        Parameters
+        ----------
+        camera_step : FloatArray
+            Step of the reduced camera system, with shape (system size,).
+        point_steps : FloatArray
+            Steps of the eliminated points, with shape (P_e, 3).
+        """
+        structure = self.structure
+        products = np.zeros((structure.row_count, 2), dtype=np.float64)
+        for group, jacobians in zip(
+            structure.groups, self.linearization.camera_jacobians, strict=True
+        ):
+            products[group.slot_rows] += apply(
+                jacobians, self.block_values(camera_step, group)[group.slot_blocks]
+            )
+        products[: structure.eliminated_count] += apply(
+            self.linearization.point_jacobians, point_steps[structure.row_points]
+        )
+        residuals = self.linearization.residuals
+        return -np.sum(residuals * products, axis=1) - 0.5 * np.sum(
+            products * products, axis=1
+        )
 
     @staticmethod
-    def _pairs(
-        points: IntegerArray, point_count: int
-    ) -> tuple[IntegerArray, IntegerArray]:
-        """Return every ordered pair of rows that observe the same point."""
-        order = np.argsort(points, kind="stable")
-        counts = np.bincount(points, minlength=point_count)
-        starts = np.concatenate([np.zeros(1, dtype=np.int64), np.cumsum(counts)[:-1]])
-        lengths = counts[points[order]]
-        first = np.repeat(order, lengths)
-        group_starts = np.repeat(starts[points[order]], lengths)
-        offsets = np.arange(len(first)) - np.repeat(
-            np.cumsum(lengths) - lengths, lengths
-        )
-        second = order[group_starts + offsets]
-        return first, second
+    def block_values(vector: FloatArray, group: BlockGroup) -> FloatArray:
+        """Return the entries of a system vector per block of a group, (n, w)."""
+        return vector[group.positions]

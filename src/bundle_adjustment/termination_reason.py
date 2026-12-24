@@ -7,10 +7,10 @@ class TerminationReason(Enum):
     """Why bundle adjustment stopped."""
 
     GRADIENT_TOLERANCE = "gradient_tolerance"
-    """The gradient of the cost vanished: a minimum."""
+    """The largest gradient component fell below the tolerance times its initial value."""
 
     FUNCTION_TOLERANCE = "function_tolerance"
-    """An accepted step reduced the cost by less than the relative tolerance."""
+    """A step changed the cost by at most the relative tolerance."""
 
     PARAMETER_TOLERANCE = "parameter_tolerance"
     """The step became negligible relative to the parameters."""

@@ -12,7 +12,9 @@ from ..observations import Observations
 from ..reconstruction import Reconstruction
 from ..robust_loss import RobustLoss
 from .batched import apply
+from .observation_evaluation import ObservationEvaluation
 from .parameter_layout import ParameterLayout
+from .problem_structure import ProblemStructure
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,57 @@ class BundleState:
             is_valid[selected] = projected.is_valid
         return pixels, is_valid
 
+    def evaluate(
+        self,
+        observations: Observations,
+        rows: IntegerArray,
+        intrinsic_rows: tuple[IntegerArray, ...],
+        whitening: FloatArray,
+        loss: RobustLoss,
+    ) -> ObservationEvaluation:
+        """
+        Project some observations and return their whitened errors and robust costs.
+
+        Parameters
+        ----------
+        observations : Observations
+            All observations.
+        rows : IntegerArray
+            Observations to evaluate, with shape (R,).
+        intrinsic_rows : tuple[IntegerArray, ...]
+            Positions in ``rows`` of each intrinsic's observations.
+        whitening : FloatArray
+            Whitening matrices of all observations, with shape (O, 2, 2).
+        loss : RobustLoss
+            Robust loss ρ.
+        """
+        images = observations.image_indices[rows]
+        camera_points = apply(
+            self.rotations[images],
+            self.points[observations.point_indices[rows]] - self.centers[images],
+        )
+        pixels = np.zeros((len(rows), 2), dtype=np.float64)
+        is_valid = np.zeros(len(rows), dtype=np.bool_)
+        for model, positions in zip(self.camera_models, intrinsic_rows, strict=True):
+            if len(positions) == 0:
+                continue
+            projected = model.project(camera_points[positions])
+            pixels[positions] = projected.pixels
+            is_valid[positions] = projected.is_valid
+        differences = np.where(
+            is_valid[:, np.newaxis], pixels - observations.pixels[rows], 0.0
+        )
+        errors = apply(whitening[rows], differences)
+        squared_norms: FloatArray = np.sum(errors * errors, axis=1)
+        costs = np.where(is_valid, loss.costs(squared_norms), 0.0)
+        return ObservationEvaluation(
+            camera_points=camera_points,
+            differences=differences,
+            errors=errors,
+            is_valid=is_valid,
+            costs=costs,
+        )
+
     def cost(
         self,
         observations: Observations,
@@ -94,12 +147,18 @@ class BundleState:
 
         The cost is ``0.5 * Σ ρ(s)`` over active observations that project validly.
         """
-        pixels, is_valid = self.project(observations)
-        errors = apply(whitening, pixels - observations.pixels)
-        squared_norms: FloatArray = np.sum(errors * errors, axis=1)
-        counted = active & is_valid
-        cost = 0.5 * float(np.sum(loss.costs(squared_norms[counted])))
-        return cost, is_valid
+        rows = np.arange(observations.count)
+        evaluation = self.evaluate(
+            observations,
+            rows,
+            ProblemStructure.partition(
+                self.intrinsic_indices[observations.image_indices],
+                len(self.camera_models),
+            ),
+            whitening,
+            loss,
+        )
+        return evaluation.cost(active), evaluation.is_valid
 
     def stepped(
         self, layout: ParameterLayout, camera_step: FloatArray, point_step: FloatArray
@@ -110,19 +169,21 @@ class BundleState:
         Parameters
         ----------
         layout : ParameterLayout
-            Columns of the camera parameters.
+            Blocks of the camera parameters.
         camera_step : FloatArray
-            Step of the free camera parameters, with shape (C,).
+            Step of the reduced camera system, with shape (layout.system_size,).
         point_step : FloatArray
             Step of the points, with shape (M, 3); fixed points must have zeros.
         """
-        padded = layout.padded(camera_step)
-        pose_step = padded[layout.pose_columns]
+        pose_step = layout.pose_steps(camera_step)
         increments = RotationVectors(value=pose_step[:, :3]).rotation_matrix
         models: list[CameraModel] = []
         for index, model in enumerate(self.camera_models):
-            count = len(model.parameter_names())
-            step = padded[layout.intrinsic_columns[index, :count]]
+            if layout.intrinsic_widths[index] == 0:
+                models.append(model)
+                continue
+            step = layout.intrinsic_step(camera_step, index)
+            # Camera models validate their parameters only by raising.
             try:
                 models.append(model.with_parameters(model.parameters + step))
             except ValueError:

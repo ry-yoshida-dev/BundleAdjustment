@@ -4,17 +4,31 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from array_type import BoolArray, FloatArray
+from array_type import FloatArray
+from camera_parameter import DerivativeMethod
 from rotation import SingleRotation
 
 from .adjustment_result import AdjustmentResult
+from .invalid_observation_policy import InvalidObservationPolicy
+from .linear_solver import LinearSolver
 from .observations import Observations
 from .parameter_mask import ParameterMask
+from .preconditioner import Preconditioner
 from .reconstruction import Reconstruction
 from .reconstruction_covariance import ReconstructionCovariance
 from .robust_loss import RobustLoss
 from .robust_losses import TrivialLoss
-from .solver import BundleState, Linearization, NormalEquations, ParameterLayout
+from .solver import (
+    ActiveProblem,
+    BundleState,
+    CovarianceEstimation,
+    GaugeFreedom,
+    ParameterLayout,
+    PointElimination,
+    ProblemContext,
+    SchurSolver,
+)
+from .solver.schur_solvers import DenseSchurSolver, IterativeSchurSolver
 from .termination_reason import TerminationReason
 
 _DEFAULT_LOSS = TrivialLoss()
@@ -29,9 +43,25 @@ class BundleAdjuster:
 
     It minimizes ``0.5 * Σ ρ(rᵀ Σ⁻¹ r)`` over the free parameters, where r is the
     reprojection error of an observation and Σ its pixel covariance. Every step
-    solves the normal equations with the points eliminated, a dense system in the
-    free camera parameters, so the cost grows with the cube of their number.
-    Derivatives come from ``CameraModel.jacobians``, so every camera model works.
+    eliminates the points (Schur complement) and solves the reduced camera system
+    by ``linear_solver``; the sparsity of the system is analysed once per
+    adjustment. Derivatives come from ``CameraModel.jacobians``, so every camera
+    model works, and robust losses enter through the corrector of Ceres.
+
+    The damping D is ``μ · diag(JᵀJ)`` with the diagonal clamped to
+    [1e-6, 1e32], as in Ceres: μ starts at ``initial_damping``, shrinks by
+    ``max(1/3, 1 − (2ρ − 1)³)`` after a step of gain ratio ρ, and doubles
+    with each consecutive rejection. A step is accepted when ρ exceeds
+    ``min_gain_ratio``, where ρ is the actual cost decrease over the decrease of
+    the undamped linear model.
+
+    Termination follows Ceres: the function tolerance stops when a step changes
+    the cost by at most ``function_tolerance · cost``; the parameter tolerance
+    when ``|Δx| ≤ parameter_tolerance · (|x| + parameter_tolerance)``, with x the
+    camera centers, camera model parameters, and points; the gradient tolerance
+    when the largest gradient component falls to ``gradient_tolerance`` times its
+    value at the start, the relative test of Ceres 1 (Ceres 2 uses the same
+    default as an absolute bound, which depends on the scale of the cost).
 
     Parameters
     ----------
@@ -39,39 +69,67 @@ class BundleAdjuster:
         Robust loss ρ applied to each squared whitened error.
     max_iterations : int, default 100
         Most iterations, counting rejected steps.
-    function_tolerance : float, default 1e-10
-        Stop when an accepted step reduces the cost by at most this fraction.
-    parameter_tolerance : float, default 1e-12
-        Stop when the step is at most this fraction of the parameter norm.
-    gradient_tolerance : float, default 1e-12
-        Stop when no gradient component exceeds this.
+    function_tolerance : float, default 1e-6
+        Relative cost change at which to stop.
+    parameter_tolerance : float, default 1e-8
+        Relative step size at which to stop.
+    gradient_tolerance : float, default 1e-10
+        Largest gradient component, relative to its initial value, at which to stop.
     initial_damping : float, default 1e-4
-        Starting damping, relative to the diagonal of the normal matrix.
+        Starting damping μ, relative to the diagonal of the normal matrix.
     relative_step : float, default 1e-6
-        Relative step of the numerical derivatives of camera models.
+        Relative step of central differences, used only by
+        ``DerivativeMethod.CENTRAL_DIFFERENCE``.
     chunk_entries : int, default 4_000_000
-        Most matrix entries built at once, which bounds the memory.
+        Most matrix entries computed at once, which bounds the memory of the
+        products of observations besides the reduced camera system itself.
+    linear_solver : LinearSolver, default LinearSolver.DENSE_SCHUR
+        How each step solves the reduced camera system.
+    preconditioner : Preconditioner, default Preconditioner.SCHUR_JACOBI
+        Preconditioner of ``LinearSolver.ITERATIVE_SCHUR``.
+    forcing_tolerance : float, default 0.1
+        Forcing tolerance η of the inexact steps of ``LinearSolver.ITERATIVE_SCHUR``.
+    max_linear_iterations : int, default 500
+        Most conjugate gradient iterations per step of
+        ``LinearSolver.ITERATIVE_SCHUR``.
+    invalid_observation_policy : InvalidObservationPolicy, default DEACTIVATE
+        What a step does to observations that it makes project invalidly.
+    derivative_method : DerivativeMethod, default DerivativeMethod.ANALYTIC
+        How camera models differentiate their projections.
+    min_gain_ratio : float, default 1e-3
+        Smallest gain ratio of an accepted step.
 
     Raises
     ------
     ValueError
-        If a count is not positive or a tolerance or step is negative or not finite.
+        If a count is not positive, a tolerance or step is negative or not finite,
+        the forcing tolerance is not in (0, 1), or the gain ratio not in [0, 1).
     """
 
     loss: RobustLoss = _DEFAULT_LOSS
     max_iterations: int = 100
-    function_tolerance: float = 1e-10
-    parameter_tolerance: float = 1e-12
-    gradient_tolerance: float = 1e-12
+    function_tolerance: float = 1e-6
+    parameter_tolerance: float = 1e-8
+    gradient_tolerance: float = 1e-10
     initial_damping: float = 1e-4
     relative_step: float = 1e-6
     chunk_entries: int = 4_000_000
+    linear_solver: LinearSolver = LinearSolver.DENSE_SCHUR
+    preconditioner: Preconditioner = Preconditioner.SCHUR_JACOBI
+    forcing_tolerance: float = 0.1
+    max_linear_iterations: int = 500
+    invalid_observation_policy: InvalidObservationPolicy = (
+        InvalidObservationPolicy.DEACTIVATE
+    )
+    derivative_method: DerivativeMethod = DerivativeMethod.ANALYTIC
+    min_gain_ratio: float = 1e-3
 
     def __post_init__(self) -> None:
         """Validate the settings."""
         for name, count in (
             ("max iterations", self.max_iterations),
             ("chunk entries", self.chunk_entries),
+            ("max linear iterations", self.max_linear_iterations),
         ):
             if count <= 0:
                 raise ValueError(f"Invalid {name}: must be positive, got {count}.")
@@ -92,6 +150,14 @@ class BundleAdjuster:
                 raise ValueError(
                     f"Invalid {name}: must be positive and finite, got {value}."
                 )
+        if not 0.0 < self.forcing_tolerance < 1.0:
+            raise ValueError(
+                f"Invalid forcing tolerance: must lie in (0, 1), got {self.forcing_tolerance}."
+            )
+        if not 0.0 <= self.min_gain_ratio < 1.0:
+            raise ValueError(
+                f"Invalid min gain ratio: must lie in [0, 1), got {self.min_gain_ratio}."
+            )
 
     def adjust[S: SingleRotation](
         self,
@@ -102,9 +168,9 @@ class BundleAdjuster:
         """
         Refine ``reconstruction`` to fit ``observations``.
 
-        Observations that do not project validly at the start are left out, and a
-        step that would make a used observation invalid, such as by moving a point
-        behind a camera, is rejected.
+        Observations that do not project validly at the start are left out.
+        Observations that a step makes invalid, such as by moving a point behind
+        a camera, are handled by ``invalid_observation_policy``.
 
         Parameters
         ----------
@@ -121,78 +187,91 @@ class BundleAdjuster:
             If the observations or the mask do not match the reconstruction.
         """
         mask = self._mask(reconstruction, observations, mask)
-        layout = ParameterLayout.from_mask(mask)
-        whitening = observations.whitening_matrices
+        context = self._context(observations, ParameterLayout.from_mask(mask))
+        layout = context.layout
         state = BundleState.from_reconstruction(reconstruction)
-        every_observation = np.ones(observations.count, dtype=np.bool_)
-        _, active = state.cost(observations, whitening, self.loss, every_observation)
-        cost, _ = state.cost(observations, whitening, self.loss, active)
-        initial_cost = cost
+        every_row = np.arange(observations.count)
+        start = context.evaluate(state, every_row)
+        problem = ActiveProblem.create(context, state, start.is_valid, start, every_row)
+        is_initially_used = problem.is_active
+        solver = self._schur_solver(layout.system_size)
+        initial_cost = problem.cost
+        gradient_threshold = (
+            self.gradient_tolerance * problem.equations.gradient_max_norm()
+        )
         damping = self.initial_damping
         growth = 2.0
         reason = TerminationReason.MAX_ITERATIONS
-        equations = self._equations(state, observations, whitening, layout, active)
         iteration = 0
         while iteration < self.max_iterations:
-            if equations.gradient_norm() <= self.gradient_tolerance:
+            equations = problem.equations
+            if equations.gradient_max_norm() <= gradient_threshold:
                 reason = TerminationReason.GRADIENT_TOLERANCE
                 break
             iteration += 1
-            step = equations.solve(damping)
+            elimination = PointElimination.damped(equations, damping)
+            camera_step = solver.solve(elimination)
             candidate = None
-            predicted = 0.0
-            if step is not None:
-                camera_step, point_step, predicted = step
+            point_steps: FloatArray = np.zeros((0, 3), dtype=np.float64)
+            if camera_step is not None:
+                point_steps = elimination.point_steps(camera_step)
                 step_norm = math.hypot(
                     float(np.linalg.norm(camera_step)),
-                    float(np.linalg.norm(point_step)),
+                    float(np.linalg.norm(point_steps)),
                 )
                 if step_norm <= self.parameter_tolerance * (
                     state.parameter_norm() + self.parameter_tolerance
                 ):
                     reason = TerminationReason.PARAMETER_TOLERANCE
                     break
-                candidate = state.stepped(layout, camera_step, point_step)
-            if candidate is not None:
-                candidate_cost, is_valid = candidate.cost(
-                    observations, whitening, self.loss, active
+                full_point_steps = np.zeros_like(state.points)
+                full_point_steps[problem.structure.points] = point_steps
+                candidate = state.stepped(layout, camera_step, full_point_steps)
+            if candidate is not None and camera_step is not None:
+                structure = problem.structure
+                evaluation = context.evaluate(
+                    candidate, structure.rows, structure.intrinsic_rows
                 )
-                if not np.any(active & ~is_valid) and candidate_cost < cost:
-                    decrease = (cost - candidate_cost) / max(cost, np.finfo(float).tiny)
-                    gain = (cost - candidate_cost) / max(
-                        predicted, np.finfo(float).tiny
+                is_kept = evaluation.is_valid
+                if self.invalid_observation_policy.is_deactivating or np.all(is_kept):
+                    current_cost = problem.evaluation.cost(is_kept)
+                    decrease = current_cost - evaluation.cost()
+                    predicted = float(
+                        np.sum(
+                            equations.model_decreases(camera_step, point_steps)[is_kept]
+                        )
                     )
-                    state = candidate
-                    cost = candidate_cost
-                    damping = max(
-                        damping * max(1.0 / 3.0, 1.0 - (2.0 * gain - 1.0) ** 3),
-                        _MIN_DAMPING,
+                    is_accepted = (
+                        predicted > 0.0 and decrease > self.min_gain_ratio * predicted
                     )
-                    growth = 2.0
-                    if decrease <= self.function_tolerance:
+                    if is_accepted:
+                        gain = decrease / predicted
+                        state = candidate
+                        problem = problem.advanced(context, state, evaluation)
+                        damping = max(
+                            damping * max(1.0 / 3.0, 1.0 - (2.0 * gain - 1.0) ** 3),
+                            _MIN_DAMPING,
+                        )
+                        growth = 2.0
+                    if abs(decrease) <= self.function_tolerance * current_cost:
                         reason = TerminationReason.FUNCTION_TOLERANCE
                         break
-                    equations = self._equations(
-                        state, observations, whitening, layout, active
-                    )
-                    continue
+                    if is_accepted:
+                        continue
             damping *= growth
             growth *= 2.0
             if damping > _MAX_DAMPING:
                 reason = TerminationReason.NO_PROGRESS
                 break
-        pixels, is_valid = state.project(observations)
-        residuals = np.where(
-            is_valid[:, np.newaxis], pixels - observations.pixels, np.nan
-        )
         return AdjustmentResult(
             reconstruction=state.to_reconstruction(reconstruction),
             initial_cost=initial_cost,
-            final_cost=cost,
+            final_cost=problem.cost,
             iteration_count=iteration,
             termination_reason=reason,
-            is_used=active,
-            residuals=residuals,
+            is_used=problem.is_active,
+            is_deactivated=is_initially_used & ~problem.is_active,
+            residuals=self._residuals(context, state, problem),
         )
 
     def covariances[S: SingleRotation](
@@ -206,10 +285,12 @@ class BundleAdjuster:
         Propagate the pixel covariances into the parameters of ``reconstruction``.
 
         The covariance of the free parameters is the inverse of the normal matrix
-        of the whitened, robustly weighted observations, linearized at
-        ``reconstruction``, which is usually the result of ``adjust``. Fix the gauge
-        in ``mask`` for unique covariances (see ``ParameterMask.fixing_gauge``);
-        otherwise a pseudo-inverse picks one of the equivalent solutions.
+        ``J̃ᵀ J̃`` of the whitened, robustly corrected observations, linearized at
+        ``reconstruction``, which is usually the result of ``adjust``. When
+        ``mask`` leaves similarity transformations of the scene free (see
+        ``ParameterMask.fixing_gauge``), exactly those directions are removed and
+        the result is the Moore-Penrose inverse: the covariances of the
+        minimum-norm solution.
 
         Parameters
         ----------
@@ -221,77 +302,127 @@ class BundleAdjuster:
             Free parameters; ``None`` frees every parameter.
         use_variance_factor : bool, default False
             Scale the covariances by the a posteriori variance factor
-            ``2 · cost / (2 · O − U)`` for O used observations and U free
-            parameters, which corrects pixel covariances known only up to scale.
+            ``Σ ρ'(s) s / (2 · O − rank)`` for O used observations, where the rank
+            of the normal matrix is the number of free parameters less the gauge
+            freedom and the undetermined point directions. ``Σ ρ'(s) s`` is the
+            weighted sum of squares of the reweighted least-squares problem whose
+            normal matrix is inverted, ``2 · cost`` for ``TrivialLoss``; under a
+            robust loss it discounts outliers as their weights do.
 
         Raises
         ------
         ValueError
             If the observations or the mask do not match the reconstruction, or the
             variance factor is requested without redundant observations.
+        numpy.linalg.LinAlgError
+            If the free parameters are not determined beyond the gauge.
         """
         mask = self._mask(reconstruction, observations, mask)
-        layout = ParameterLayout.from_mask(mask)
-        whitening = observations.whitening_matrices
+        context = self._context(
+            observations, ParameterLayout.from_mask(mask), is_reduced_system_formed=True
+        )
+        layout = context.layout
         state = BundleState.from_reconstruction(reconstruction)
-        every_observation = np.ones(observations.count, dtype=np.bool_)
-        _, active = state.cost(observations, whitening, self.loss, every_observation)
-        equations = self._equations(state, observations, whitening, layout, active)
-        camera_covariance, point_covariances = equations.covariances(layout.free_points)
+        every_row = np.arange(observations.count)
+        start = context.evaluate(state, every_row)
+        problem = ActiveProblem.create(context, state, start.is_valid, start, every_row)
+        structure = problem.structure
+        estimation = CovarianceEstimation.compute(
+            problem.equations, GaugeFreedom.create(state, layout, structure.points)
+        )
         factor = 1.0
         if use_variance_factor:
-            cost, _ = state.cost(observations, whitening, self.loss, active)
-            unknowns = layout.camera_parameter_count + 3 * int(
-                np.count_nonzero(layout.free_points)
+            rank = (
+                layout.camera_parameter_count
+                + 3 * structure.point_count
+                - estimation.rank_deficiency
             )
-            redundancy = 2 * int(np.count_nonzero(active)) - unknowns
+            redundancy = 2 * structure.row_count - rank
             if redundancy <= 0:
                 raise ValueError(
                     "Invalid variance factor: the observations have no redundancy."
                 )
-            factor = 2.0 * cost / redundancy
-        count = layout.camera_parameter_count
-        padded = np.zeros((count + 1, count + 1), dtype=np.float64)
-        padded[:count, :count] = camera_covariance * factor
-        poses = padded[
-            layout.pose_columns[:, :, np.newaxis], layout.pose_columns[:, np.newaxis, :]
+            squared_norms = problem.evaluation.squared_norms
+            factor = (
+                float(np.sum(self.loss.weights(squared_norms) * squared_norms))
+                / redundancy
+            )
+        point_covariances = np.zeros((reconstruction.point_count, 3, 3))
+        point_covariances[layout.free_points] = np.nan
+        point_covariances[structure.points] = estimation.points * factor
+        camera = estimation.camera * factor
+        poses = np.zeros((reconstruction.image_count, 6, 6), dtype=np.float64)
+        blocks = 6 * np.arange(len(layout.posed_images))[:, np.newaxis] + np.arange(6)
+        poses[layout.posed_images] = camera[
+            blocks[:, :, np.newaxis], blocks[:, np.newaxis, :]
         ]
         intrinsics: list[FloatArray] = []
-        for index, intrinsic in enumerate(mask.intrinsics):
-            columns = layout.intrinsic_columns[index, : len(intrinsic)]
-            intrinsics.append(padded[np.ix_(columns, columns)])
+        for index, free in enumerate(layout.intrinsic_free):
+            covariance = np.zeros((len(free), len(free)), dtype=np.float64)
+            if layout.intrinsic_widths[index] > 0:
+                positions = layout.intrinsic_positions(index)
+                covariance[np.ix_(free, free)] = camera[np.ix_(positions, positions)]
+            intrinsics.append(covariance)
+        free_positions = layout.free_positions
         return ReconstructionCovariance(
             poses=poses,
             camera_centers=np.array(poses[:, 3:, 3:]),
             intrinsics=intrinsics,
-            points=point_covariances * factor,
-            camera_parameters=camera_covariance * factor,
+            points=point_covariances,
+            camera_parameters=camera[np.ix_(free_positions, free_positions)],
             variance_factor=factor,
         )
 
-    def _equations(
+    def _context(
         self,
-        state: BundleState,
         observations: Observations,
-        whitening: FloatArray,
         layout: ParameterLayout,
-        active: BoolArray,
-    ) -> NormalEquations:
-        linearization = Linearization.compute(
-            state,
-            observations,
-            whitening,
-            layout,
-            self.loss,
-            active,
-            self.relative_step,
+        is_reduced_system_formed: bool | None = None,
+    ) -> ProblemContext:
+        return ProblemContext(
+            observations=observations,
+            whitening=observations.whitening_matrices,
+            layout=layout,
+            loss=self.loss,
+            derivative_method=self.derivative_method,
+            relative_step=self.relative_step,
+            chunk_entries=self.chunk_entries,
+            is_reduced_system_formed=(
+                self.linear_solver.is_reduced_system_formed
+                if is_reduced_system_formed is None
+                else is_reduced_system_formed
+            ),
         )
-        return NormalEquations.build(
-            linearization,
-            layout.camera_parameter_count,
-            len(state.points),
-            self.chunk_entries,
-        )
+
+    def _schur_solver(self, size: int) -> SchurSolver:
+        match self.linear_solver:
+            case LinearSolver.DENSE_SCHUR:
+                return DenseSchurSolver.create(size)
+            case LinearSolver.ITERATIVE_SCHUR:
+                return IterativeSchurSolver(
+                    preconditioner=self.preconditioner,
+                    forcing_tolerance=self.forcing_tolerance,
+                    max_iterations=self.max_linear_iterations,
+                )
+
+    @staticmethod
+    def _residuals(
+        context: ProblemContext, state: BundleState, problem: ActiveProblem
+    ) -> FloatArray:
+        """
+        Return the reprojection errors of all observations, NaN where invalid.
+
+        The active observations reuse their last evaluation; only the others are
+        projected.
+        """
+        residuals = np.full((context.observations.count, 2), np.nan)
+        residuals[problem.structure.rows] = problem.evaluation.differences
+        inactive = np.flatnonzero(~problem.is_active)
+        evaluation = context.evaluate(state, inactive)
+        residuals[inactive[evaluation.is_valid]] = evaluation.differences[
+            evaluation.is_valid
+        ]
+        return residuals
 
     @staticmethod
     def _mask[S: SingleRotation](

@@ -5,61 +5,129 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from array_type import FloatArray
+from rotation import RotationMatrix
 
-from bundle_adjustment import BundleAdjuster, Observations, ParameterMask
-from bundle_adjustment.solver import BundleState, ParameterLayout
+from bundle_adjustment import (
+    BundleAdjuster,
+    CauchyLoss,
+    Observations,
+    ParameterMask,
+    Reconstruction,
+    RobustLoss,
+    TrivialLoss,
+)
+from bundle_adjustment.solver import ParameterLayout
 
-from .conftest import Scene, make_scene
+from .conftest import Scene, largest_magnitude, make_scene, perturbed
+from .dense_reference import dense_problem
 
 
-def _dense_covariance(scene: Scene) -> tuple[FloatArray, int]:
-    """Invert JᵀJ of central differences of all residuals in the free parameters."""
-    layout = ParameterLayout.from_mask(scene.mask)
-    state = BundleState.from_reconstruction(scene.truth)
-    camera_count = layout.camera_parameter_count
-    free_points = np.flatnonzero(scene.mask.points)
+def _dense_inverse(
+    adjuster: BundleAdjuster,
+    reconstruction: Reconstruction[RotationMatrix],
+    observations: Observations,
+    mask: ParameterMask,
+    gauge_dimension: int,
+) -> tuple[FloatArray, FloatArray]:
+    """
+    Return the free camera and point blocks of the dense (pseudo-)inverse of J̃ᵀJ̃.
 
-    def residuals(vector: FloatArray) -> FloatArray:
-        point_step = np.zeros_like(state.points)
-        point_step[free_points] = vector[camera_count:].reshape(-1, 3)
-        stepped = state.stepped(layout, vector[:camera_count], point_step)
-        assert stepped is not None
-        pixels, _ = stepped.project(scene.observations)
-        return (pixels - scene.observations.pixels).ravel()
-
-    size = camera_count + 3 * len(free_points)
-    columns: list[FloatArray] = []
-    for index in range(size):
-        offset = np.zeros(size)
-        offset[index] = 1e-6
-        columns.append((residuals(offset) - residuals(-offset)) / 2e-6)
-    jacobian = np.stack(columns, axis=1)
-    return np.linalg.inv(jacobian.T @ jacobian), camera_count
+    The pseudo-inverse drops exactly the ``gauge_dimension`` smallest eigenvalues.
+    """
+    dense = dense_problem(adjuster, reconstruction, observations, mask)
+    layout = ParameterLayout.from_mask(mask)
+    size = dense.system_size
+    point_columns = 3 * dense.problem.structure.point_count
+    columns = np.concatenate([layout.free_positions, size + np.arange(point_columns)])
+    jacobian = dense.jacobian[:, columns]
+    scales = 1.0 / np.linalg.norm(jacobian, axis=0)
+    values, vectors = np.linalg.eigh((jacobian * scales).T @ (jacobian * scales))
+    kept = slice(gauge_dimension, None)
+    scaled_inverse = (vectors[:, kept] / values[kept]) @ vectors[:, kept].T
+    if gauge_dimension > 0:
+        # The pseudo-inverse in the unscaled metric: project the scaled inverse.
+        null = np.linalg.qr(vectors[:, :gauge_dimension] * scales[:, np.newaxis])[0]
+        inverse = scales[:, np.newaxis] * scaled_inverse * scales
+        projector = np.eye(len(columns)) - null @ null.T
+        inverse = projector @ inverse @ projector
+    else:
+        inverse = scales[:, np.newaxis] * scaled_inverse * scales
+    count = layout.camera_parameter_count
+    point_count = (len(columns) - count) // 3
+    points = np.stack(
+        [
+            inverse[
+                count + 3 * index : count + 3 * index + 3,
+                count + 3 * index : count + 3 * index + 3,
+            ]
+            for index in range(point_count)
+        ]
+    )
+    return inverse[:count, :count], points
 
 
 class TestCovariances:
-    def test_matches_the_dense_inverse(self, scene: Scene) -> None:
-        """Eliminating the points gives the blocks of the full inverse normal matrix."""
-        dense, camera_count = _dense_covariance(scene)
-        covariance = BundleAdjuster().covariances(
-            scene.truth, scene.observations, scene.mask
+    @pytest.mark.parametrize(
+        "loss", [TrivialLoss(), CauchyLoss(scale=2.0)], ids=["trivial", "cauchy"]
+    )
+    def test_matches_the_dense_inverse(self, loss: RobustLoss) -> None:
+        """With a fixed gauge, the blocks equal those of the dense inverse of J̃ᵀJ̃."""
+        scene = make_scene(image_count=9, point_count=30, seed=7, intrinsic_count=3)
+        start = perturbed(scene, seed=8, scale=0.02)
+        adjuster = BundleAdjuster(loss=loss)
+        camera, points = _dense_inverse(
+            adjuster, start, scene.observations, scene.mask, gauge_dimension=0
         )
-        scale = float(np.linalg.norm(dense.ravel(), ord=np.inf))
+        covariance = adjuster.covariances(start, scene.observations, scene.mask)
         np.testing.assert_allclose(
             covariance.camera_parameters,
-            dense[:camera_count, :camera_count],
-            atol=1e-5 * scale,
+            camera,
+            rtol=1e-7,
+            atol=1e-9 * largest_magnitude(camera),
         )
-        point_blocks = np.stack(
-            [
-                dense[
-                    camera_count + 3 * index : camera_count + 3 * index + 3,
-                    camera_count + 3 * index : camera_count + 3 * index + 3,
-                ]
-                for index in range(scene.truth.point_count)
-            ]
+        np.testing.assert_allclose(
+            covariance.points, points, rtol=1e-7, atol=1e-9 * largest_magnitude(points)
         )
-        np.testing.assert_allclose(covariance.points, point_blocks, atol=1e-5 * scale)
+
+    def test_free_gauge_gives_the_pseudo_inverse(self) -> None:
+        """Without a fixed gauge, exactly seven directions are removed: the Moore-Penrose inverse."""
+        scene = make_scene(image_count=8, point_count=30, seed=9)
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[1])
+        adjuster = BundleAdjuster()
+        camera, points = _dense_inverse(
+            adjuster, scene.truth, scene.observations, mask, gauge_dimension=7
+        )
+        covariance = adjuster.covariances(scene.truth, scene.observations, mask)
+        np.testing.assert_allclose(
+            covariance.camera_parameters,
+            camera,
+            rtol=1e-6,
+            atol=1e-8 * largest_magnitude(camera),
+        )
+        np.testing.assert_allclose(
+            covariance.points, points, rtol=1e-6, atol=1e-8 * largest_magnitude(points)
+        )
+
+    def test_partial_gauge(self) -> None:
+        """Fixing one pose leaves the scale free: one direction is removed."""
+        scene = make_scene(image_count=8, point_count=30, seed=10)
+        mask = ParameterMask.create(
+            scene.truth, fixed_poses=[0], fixed_intrinsics=[0, 1]
+        )
+        adjuster = BundleAdjuster()
+        camera, points = _dense_inverse(
+            adjuster, scene.truth, scene.observations, mask, gauge_dimension=1
+        )
+        covariance = adjuster.covariances(scene.truth, scene.observations, mask)
+        np.testing.assert_allclose(
+            covariance.camera_parameters,
+            camera,
+            rtol=1e-6,
+            atol=1e-8 * largest_magnitude(camera),
+        )
+        np.testing.assert_allclose(
+            covariance.points, points, rtol=1e-6, atol=1e-8 * largest_magnitude(points)
+        )
 
     def test_blocks_and_fixed_entries(self, scene: Scene) -> None:
         """Fixed parameters have zero covariance; centers are blocks of the poses."""
@@ -120,10 +188,40 @@ class TestCovariances:
         assert scaled.variance_factor == pytest.approx(4.0, rel=0.2)
         np.testing.assert_allclose(scaled.points, plain.points * scaled.variance_factor)
 
-    def test_free_gauge_still_gives_finite_covariances(self, scene: Scene) -> None:
-        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
-        covariance = BundleAdjuster().covariances(scene.truth, scene.observations, mask)
-        assert np.all(np.isfinite(covariance.camera_parameters))
+    def test_variance_factor_counts_the_gauge(self) -> None:
+        """A free gauge does not bias the variance factor: its redundancy adds seven."""
+        scene = make_scene(image_count=6, point_count=30, seed=5)
+        generator = np.random.default_rng(6)
+        pixels = scene.observations.pixels + generator.normal(
+            0.0, 2.0, scene.observations.pixels.shape
+        )
+        observations = Observations.isotropic(
+            scene.observations.image_indices, scene.observations.point_indices, pixels
+        )
+        fixed = ParameterMask.fixing_gauge(scene.truth, fixed_intrinsics=[0, 1])
+        free = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
+        result = BundleAdjuster().adjust(scene.truth, observations, fixed)
+        fixed_factor = (
+            BundleAdjuster()
+            .covariances(
+                result.reconstruction, observations, fixed, use_variance_factor=True
+            )
+            .variance_factor
+        )
+        free_factor = (
+            BundleAdjuster()
+            .covariances(
+                result.reconstruction, observations, free, use_variance_factor=True
+            )
+            .variance_factor
+        )
+        assert free_factor == pytest.approx(fixed_factor, rel=1e-6)
+
+    def test_undetermined_parameters_raise(self, scene: Scene) -> None:
+        """Freeing a parameter the observations cannot fix is an error, not a guess."""
+        mask = ParameterMask.fixing_gauge(scene.truth)
+        with pytest.raises(np.linalg.LinAlgError, match="not determined"):
+            _ = BundleAdjuster().covariances(scene.truth, scene.observations, mask)
 
     def test_undetermined_points_are_nan(self, scene: Scene) -> None:
         """A point seen by one image has no covariance; a fixed point has zero."""

@@ -35,17 +35,20 @@ class Scene:
     mask: ParameterMask
 
 
-def make_scene(image_count: int, point_count: int, seed: int) -> Scene:
+def make_scene(
+    image_count: int, point_count: int, seed: int, intrinsic_count: int = 2
+) -> Scene:
     """
     Return cameras around a cube of points, with varied elevations and rolls.
 
-    Even images use a pinhole and odd ones a radial-tangential camera; the gauge,
-    the skews, and the higher distortion coefficients are fixed.
+    Images cycle through a pinhole, a radial-tangential, and a second pinhole
+    camera, the first ``intrinsic_count`` of them; the gauge, the skews, and the
+    higher distortion coefficients are fixed.
     """
     generator = np.random.default_rng(seed)
     points = generator.uniform(-1.0, 1.0, (point_count, 3))
     image_size = np.array([640, 480])
-    intrinsics: list[SingleIntrinsic[CameraModel]] = [
+    candidates: list[SingleIntrinsic[CameraModel]] = [
         SingleIntrinsic(
             camera_model=PinholeCameraModel.create(
                 fx=600.0, fy=600.0, cx=320.0, cy=240.0
@@ -60,7 +63,15 @@ def make_scene(image_count: int, point_count: int, seed: int) -> Scene:
             image_size=image_size,
             pixel_origin=PixelOrigin.CENTER,
         ),
+        SingleIntrinsic(
+            camera_model=PinholeCameraModel.create(
+                fx=650.0, fy=640.0, cx=318.0, cy=244.0
+            ),
+            image_size=image_size,
+            pixel_origin=PixelOrigin.CENTER,
+        ),
     ]
+    intrinsics = candidates[:intrinsic_count]
     elevations = [-30.0, 10.0, 45.0, -10.0, 30.0]
     extrinsics: list[SingleExtrinsic[RotationMatrix]] = []
     for index in range(image_count):
@@ -87,7 +98,7 @@ def make_scene(image_count: int, point_count: int, seed: int) -> Scene:
     truth = Reconstruction(
         intrinsics=intrinsics,
         extrinsics=extrinsics,
-        intrinsic_indices=np.arange(image_count) % 2,
+        intrinsic_indices=np.arange(image_count) % intrinsic_count,
         points=points,
     )
     image_indices = np.repeat(np.arange(image_count), point_count)
@@ -95,9 +106,12 @@ def make_scene(image_count: int, point_count: int, seed: int) -> Scene:
     pixels = np.concatenate(
         [truth.camera(index).project(points).pixels for index in range(image_count)]
     )
+    fixed_parameters = {0: ["skew"], 1: list(FIXED_DISTORTION), 2: ["skew"]}
     mask = ParameterMask.fixing_gauge(
         truth,
-        fixed_intrinsic_parameters={0: ["skew"], 1: list(FIXED_DISTORTION)},
+        fixed_intrinsic_parameters={
+            index: fixed_parameters[index] for index in range(intrinsic_count)
+        },
     )
     return Scene(
         truth=truth,
@@ -155,6 +169,11 @@ def perturbed(
         intrinsic_indices=truth.intrinsic_indices,
         points=points,
     )
+
+
+def largest_magnitude(array: FloatArray) -> float:
+    """Return the largest absolute entry of an array."""
+    return float(np.linalg.norm(array.ravel(), ord=np.inf))
 
 
 @pytest.fixture(scope="session")

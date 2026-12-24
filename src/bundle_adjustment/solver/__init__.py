@@ -1,12 +1,26 @@
+from .active_problem import ActiveProblem
 from .bundle_state import BundleState
+from .covariance_estimation import CovarianceEstimation
+from .gauge_freedom import GaugeFreedom
 from .linearization import Linearization
 from .normal_equations import NormalEquations
 from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
+from .point_elimination import PointElimination
+from .problem_context import ProblemContext
+from .problem_structure import ProblemStructure
+from .schur_solver import SchurSolver
 
 __all__ = [
     "POSE_PARAMETER_COUNT",
+    "ActiveProblem",
     "BundleState",
+    "CovarianceEstimation",
+    "GaugeFreedom",
     "Linearization",
     "NormalEquations",
     "ParameterLayout",
+    "PointElimination",
+    "ProblemContext",
+    "ProblemStructure",
+    "SchurSolver",
 ]

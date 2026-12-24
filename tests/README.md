@@ -2,15 +2,20 @@
 
 ## Overview
 
-Pytest suite for the `bundle_adjustment` package. Scenes have a pinhole and a radial-tangential camera viewing a cube of points from varied elevations and rolls.
+Pytest suite for the `bundle_adjustment` package. Scenes have pinhole and radial-tangential cameras viewing a cube of points from varied elevations and rolls; dense references scatter each observation's Jacobian into one matrix to check every blockwise product.
 
 ## Components
 
 | Component | Description |
 |---|---|
 | [conftest.py](conftest.py) | Synthetic scenes with exact observations, and disturbed starting scenes |
-| [test_bundle_adjuster.py](test_bundle_adjuster.py) | Recovery of the truth, fixed parameters, representations, termination, robust losses, invalid observations, and settings |
-| [test_covariances.py](test_covariances.py) | Covariances against the dense inverse and Monte Carlo, fixed entries, variance factor, free gauge, and undetermined points |
+| [dense_reference.py](dense_reference.py) | Dense Jacobian, normal matrix, and Schur complement of an active problem |
+| [test_bundle_adjuster.py](test_bundle_adjuster.py) | Recovery of the truth, fixed parameters, representations, termination, noise, linear solvers, derivative methods, robust losses, invalid observations, and settings |
+| [test_normal_equations.py](test_normal_equations.py) | Reduced system, implicit products, diagonal blocks, back-substitution, linear model, corrector, and chunking against dense references |
+| [test_schur_solvers.py](test_schur_solvers.py) | Dense and iterative solutions of the reduced system |
+| [test_covariances.py](test_covariances.py) | Covariances against the dense inverse and pseudo-inverse and Monte Carlo, gauge, fixed entries, variance factor, and undetermined parameters |
+| [test_parameter_layout.py](test_parameter_layout.py) | Pose and intrinsic blocks, pinned entries, and the order of free parameters |
+| [test_keyed_sums.py](test_keyed_sums.py) | Precomputed sums by key and chunked sums of pair products |
 | [test_parameter_mask.py](test_parameter_mask.py) | Masks by name and index, gauge fixing, and validation |
-| [test_robust_losses.py](test_robust_losses.py) | Weights as derivatives, behavior near zero, and validation |
+| [test_robust_losses.py](test_robust_losses.py) | First and second derivatives, behavior near zero, and validation |
 | [test_reconstruction.py](test_reconstruction.py) | Reconstructions and observations: counts, whitening, and validation |

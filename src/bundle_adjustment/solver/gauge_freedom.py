@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from array_type import FloatArray, IntegerArray
+
+from .batched import last_axis_length
+from .bundle_state import BundleState
+from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
+
+_SIMILARITY_DIMENSION = 7
+_RANK_TOLERANCE = 1e-10
+
+
+@dataclass(frozen=True)
+class GaugeFreedom:
+    """
+    Similarity transformations of the scene that the fixed parameters leave free.
+
+    Projections do not change under ``X ↦ s Q X + t`` applied to points and camera
+    centers with ``R ↦ R Qᵀ``. Its infinitesimal generators move the rotation
+    increment of each image by ``−R ω``, each camera center and point by
+    ``ω × X + τ + σ X``, and no intrinsic. The combinations that move no fixed
+    parameter remain free and span the null space of the normal matrix that the
+    gauge causes: seven dimensions when nothing that moves is fixed, none when the
+    gauge is fixed.
+
+    Parameters
+    ----------
+    camera_basis : FloatArray
+        Camera part of each free direction in the reduced camera system, with
+        shape (system size, d).
+    point_basis : FloatArray
+        Part of each free direction at each eliminated point, (P_e, 3, d).
+    """
+
+    camera_basis: FloatArray
+    point_basis: FloatArray
+
+    @classmethod
+    def create(
+        cls, state: BundleState, layout: ParameterLayout, points: IntegerArray
+    ) -> GaugeFreedom:
+        """
+        Find the free similarity directions.
+
+        Parameters
+        ----------
+        state : BundleState
+            Parameters the directions are tangent at.
+        layout : ParameterLayout
+            Free and fixed parameters.
+        points : IntegerArray
+            Eliminated points, with shape (P_e,).
+        """
+        pose_generators = cls._pose_generators(state)
+        point_generators = cls._point_generators(state.points)
+        fixed = np.concatenate(
+            [
+                pose_generators[~layout.pose_free],
+                point_generators[~layout.free_points].reshape(
+                    -1, _SIMILARITY_DIMENSION
+                ),
+            ]
+        )
+        norms = np.sqrt(
+            np.sum(pose_generators**2, axis=(0, 1))
+            + np.sum(point_generators**2, axis=(0, 1))
+        )
+        norms = np.where(norms > 0.0, norms, 1.0)
+        null_space = np.eye(_SIMILARITY_DIMENSION)
+        if len(fixed) > 0:
+            _, values, vectors = np.linalg.svd(fixed / norms, full_matrices=True)
+            largest = float(np.linalg.norm(values, ord=np.inf))
+            rank = int(np.count_nonzero(values > _RANK_TOLERANCE * largest))
+            null_space = vectors[rank:].T
+        null_space = null_space / norms[:, np.newaxis]
+        camera_basis = np.zeros((layout.system_size, null_space.shape[1]))
+        pose_basis = (pose_generators @ null_space) * layout.pose_free[:, :, np.newaxis]
+        camera_basis[: layout.pose_size] = pose_basis[layout.posed_images].reshape(
+            layout.pose_size, -1
+        )
+        return cls(
+            camera_basis=camera_basis,
+            point_basis=point_generators[points] @ null_space,
+        )
+
+    @property
+    def dimension(self) -> int:
+        """Return the number d of free directions."""
+        return last_axis_length(self.camera_basis)
+
+    @staticmethod
+    def _pose_generators(state: BundleState) -> FloatArray:
+        """Return the generators' motion of each pose, with shape (N, 6, 7)."""
+        count = len(state.rotations)
+        generators = np.zeros((count, POSE_PARAMETER_COUNT, _SIMILARITY_DIMENSION))
+        generators[:, :3, :3] = -state.rotations
+        generators[:, 3:, :] = GaugeFreedom._point_generators(state.centers)
+        return generators
+
+    @staticmethod
+    def _point_generators(positions: FloatArray) -> FloatArray:
+        """Return the generators' motion of world positions, with shape (M, 3, 7)."""
+        count = len(positions)
+        generators = np.zeros((count, 3, _SIMILARITY_DIMENSION))
+        x, y, z = positions[:, 0], positions[:, 1], positions[:, 2]
+        # ω × X for ω = e_0, e_1, e_2.
+        generators[:, 1, 0] = -z
+        generators[:, 2, 0] = y
+        generators[:, 0, 1] = z
+        generators[:, 2, 1] = -x
+        generators[:, 0, 2] = -y
+        generators[:, 1, 2] = x
+        generators[:, :, 3:6] = np.eye(3)
+        generators[:, :, 6] = positions
+        return generators

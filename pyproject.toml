@@ -23,10 +23,11 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=2.2",
+    "scipy>=1.14",
     "array-type @ git+https://github.com/ry-yoshida-dev/ArrayType.git",
     "rotation @ git+https://github.com/ry-yoshida-dev/Rotation.git",
     "handedness-rotation @ git+https://github.com/ry-yoshida-dev/HandednessRotation.git@v0.1.0",
-    "camera-parameter @ git+https://github.com/ry-yoshida-dev/CameraParameter.git@v0.2.0",
+    "camera-parameter @ git+https://github.com/ry-yoshida-dev/CameraParameter.git@v0.3.0",
 ]
 
 [project.urls]
@@ -48,6 +49,7 @@ dev = [
     "mypy>=2.4.1",
     "pytest>=8.0",
     "ruff>=0.17.3",
+    "scipy-stubs>=1.17.1.5",
 ]
 
 [tool.pytest.ini_options]

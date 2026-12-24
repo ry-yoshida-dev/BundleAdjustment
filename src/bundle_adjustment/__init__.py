@@ -1,7 +1,10 @@
 from .adjustment_result import AdjustmentResult
 from .bundle_adjuster import BundleAdjuster
+from .invalid_observation_policy import InvalidObservationPolicy
+from .linear_solver import LinearSolver
 from .observations import Observations
 from .parameter_mask import ParameterMask
+from .preconditioner import Preconditioner
 from .reconstruction import Reconstruction
 from .reconstruction_covariance import ReconstructionCovariance
 from .robust_loss import RobustLoss
@@ -13,8 +16,11 @@ __all__ = [
     "BundleAdjuster",
     "CauchyLoss",
     "HuberLoss",
+    "InvalidObservationPolicy",
+    "LinearSolver",
     "Observations",
     "ParameterMask",
+    "Preconditioner",
     "Reconstruction",
     "ReconstructionCovariance",
     "RobustLoss",

@@ -2,12 +2,18 @@
 
 ## Overview
 
-`bundle_adjustment` refines cameras and points together by minimizing reprojection errors, for cameras of any [camera-parameter](https://github.com/ry-yoshida-dev/CameraParameter) model: pinhole, distorted, fisheye, or panoramic. It solves the Levenberg-Marquardt normal equations with the points eliminated (Schur complement), and propagates the pixel covariances into covariances of poses, camera centers, intrinsics, and points.
+`bundle_adjustment` refines cameras and points together by minimizing reprojection errors, for cameras of any [camera-parameter](https://github.com/ry-yoshida-dev/CameraParameter) model: pinhole, distorted, fisheye, or panoramic. Each Levenberg-Marquardt step eliminates the points (Schur complement) over a sparsity structure analysed once per adjustment, with exact analytic derivatives, and the pixel covariances propagate into covariances of poses, camera centers, intrinsics, and points.
 
 - **Scene**: intrinsics shared by any number of images, world-to-camera poses in any rotation representation, and world points.
-- **Observations**: pixels of points in images, each with its own covariance.
+- **Observations**: pixels of points in images, each with its own covariance. An observation that a step makes invalid, such as a point crossing a camera plane, is deactivated and reported instead of stalling the adjustment (`InvalidObservationPolicy`).
 - **Fixed parameters**: rotations, camera center coordinates, single camera model parameters (such as the skew or a distortion coefficient), and points (such as control points). `ParameterMask.fixing_gauge` removes the similarity freedom of the scene.
-- **Covariances**: first-order covariances of every free parameter, optionally scaled by the a posteriori variance factor.
+- **Covariances**: first-order covariances of every free parameter, optionally scaled by the a posteriori variance factor. With a free gauge, exactly the free similarity directions are removed (Moore-Penrose inverse).
+- **Termination**: Ceres defaults, a relative cost change of 1e-6, a relative step of 1e-8, and a gradient of 1e-10 of its initial value.
+
+| Linear solver | Reduced camera system | Memory | Suited to |
+| --- | --- | --- | --- |
+| `DENSE_SCHUR` (default) | Formed from covisible block pairs, one in-place Cholesky factorization | C² for C ≈ 6 · images | Local bundle adjustment, global up to about 2,000 images |
+| `ITERATIVE_SCHUR` | Applied per observation, conjugate gradients with a `Preconditioner` | Linear in the observations | Larger global problems, well-connected scenes |
 
 | Robust loss | ρ(s) of the squared whitened error s | Effect on outliers |
 | --- | --- | --- |
@@ -16,7 +22,7 @@
 | `SoftL1Loss` | 2c²(√(1 + s/c²) − 1) | Smooth Huber |
 | `CauchyLoss` | c² log(1 + s/c²) | Logarithmic growth, strong suppression |
 
-The reduced system is dense in the free camera parameters, so its cost grows with their cube: a scene of 60 images and 3,000 points takes a few seconds.
+Robust losses enter through the corrector of Ceres (Triggs et al.), which keeps the exact gradient and handles losses with ρ'' > 0 correctly. On a ring of 1,000 images, 50,000 points, and 400,000 observations, a dense step takes about 1.3 s.
 
 ## Installation
 
@@ -92,13 +98,24 @@ unused = ["skew", "p1", "p2", "k3", "k4", "k5", "k6", "s1", "s2", "s3", "s4"]
 mask = ParameterMask.fixing_gauge(scene, fixed_intrinsic_parameters={0: unused})
 adjuster = BundleAdjuster(loss=CauchyLoss(scale=3.0))
 result = adjuster.adjust(scene, observations, mask)
-print(result.termination_reason, result.final_cost)
+print(result.termination_reason, result.final_cost, result.is_deactivated.sum())
 
 covariance = adjuster.covariances(result.reconstruction, observations, mask)
 point_errors = np.sqrt(np.diagonal(covariance.points, axis1=1, axis2=2))  # (50, 3)
 center_errors = np.sqrt(
     np.diagonal(covariance.camera_centers, axis1=1, axis2=2)
 )  # (4, 3)
+```
+
+For large global problems, choose the iterative solver:
+
+```python
+from bundle_adjustment import LinearSolver, Preconditioner
+
+adjuster = BundleAdjuster(
+    linear_solver=LinearSolver.ITERATIVE_SCHUR,
+    preconditioner=Preconditioner.SCHUR_JACOBI,
+)
 ```
 
 Poses are refined as a rotation increment in the camera frame and the camera center in the world, so `ReconstructionCovariance.camera_centers` gives the uncertainty of each camera position directly.
