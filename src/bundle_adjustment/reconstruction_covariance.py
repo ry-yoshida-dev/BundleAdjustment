@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from array_type import FloatArray
+
+
+@dataclass(frozen=True)
+class ReconstructionCovariance:
+    """
+    First-order covariances of the parameters of a reconstruction.
+
+    Entries of fixed parameters are zero. A pose is its rotation increment δ of
+    ``R ← exp([δ]×) R``, a rotation vector in the camera frame in radians, and its
+    camera center C in the world.
+
+    Parameters
+    ----------
+    poses : FloatArray
+        Covariance of (δ, C) of each image, with shape (N, 6, 6).
+    camera_centers : FloatArray
+        Covariance of each camera center, the (C, C) block of ``poses``, with shape
+        (N, 3, 3).
+    intrinsics : Sequence[FloatArray]
+        Covariance of the camera model parameters of each intrinsic, with shape
+        (P_k, P_k).
+    points : FloatArray
+        Covariance of each point, with shape (M, 3, 3), NaN for free points that
+        the observations do not determine.
+    camera_parameters : FloatArray
+        Joint covariance of all free camera parameters, with shape (C, C), poses
+        first in image order, then intrinsics.
+    variance_factor : float
+        Factor the covariances were scaled by: 1, or the a posteriori variance
+        factor when requested.
+    """
+
+    poses: FloatArray
+    camera_centers: FloatArray
+    intrinsics: Sequence[FloatArray]
+    points: FloatArray
+    camera_parameters: FloatArray
+    variance_factor: float

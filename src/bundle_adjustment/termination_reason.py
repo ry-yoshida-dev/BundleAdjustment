@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+from enum import Enum
+
+
+class TerminationReason(Enum):
+    """Why bundle adjustment stopped."""
+
+    GRADIENT_TOLERANCE = "gradient_tolerance"
+    """The gradient of the cost vanished: a minimum."""
+
+    FUNCTION_TOLERANCE = "function_tolerance"
+    """An accepted step reduced the cost by less than the relative tolerance."""
+
+    PARAMETER_TOLERANCE = "parameter_tolerance"
+    """The step became negligible relative to the parameters."""
+
+    MAX_ITERATIONS = "max_iterations"
+    """The iteration limit was reached before convergence."""
+
+    NO_PROGRESS = "no_progress"
+    """The damping grew to its limit without finding a step that reduces the cost."""
+
+    @property
+    def is_converged(self) -> bool:
+        """Return whether the reason is a convergence criterion."""
+        return self in (
+            TerminationReason.GRADIENT_TOLERANCE,
+            TerminationReason.FUNCTION_TOLERANCE,
+            TerminationReason.PARAMETER_TOLERANCE,
+        )
