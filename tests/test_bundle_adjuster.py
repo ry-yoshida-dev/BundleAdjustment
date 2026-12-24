@@ -203,19 +203,25 @@ class TestLinearSolvers:
         self, scene: Scene, preconditioner: Preconditioner
     ) -> None:
         """Both linear solvers converge to the same minimum."""
+        # The default gradient tolerance stops the inexact iterative steps while
+        # the points still differ by about 1e-7, an amount that varies with the
+        # platform's rounding; a negligible one lets both run to the minimum.
         start = perturbed(scene, seed=14)
         dense = BundleAdjuster(
-            function_tolerance=1e-14, parameter_tolerance=1e-14
+            function_tolerance=1e-14,
+            parameter_tolerance=1e-14,
+            gradient_tolerance=1e-20,
         ).adjust(start, scene.observations, scene.mask)
         iterative = BundleAdjuster(
             function_tolerance=1e-14,
             parameter_tolerance=1e-14,
+            gradient_tolerance=1e-20,
             linear_solver=LinearSolver.ITERATIVE_SCHUR,
             preconditioner=preconditioner,
         ).adjust(start, scene.observations, scene.mask)
         assert iterative.termination_reason.is_converged
         np.testing.assert_allclose(
-            iterative.reconstruction.points, dense.reconstruction.points, atol=1e-7
+            iterative.reconstruction.points, dense.reconstruction.points, atol=1e-10
         )
 
     def test_central_differences_reach_the_same_minimum(self, scene: Scene) -> None:
