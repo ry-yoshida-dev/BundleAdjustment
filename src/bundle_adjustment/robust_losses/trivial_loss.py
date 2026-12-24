@@ -22,3 +22,7 @@ class TrivialLoss(RobustLoss):
     @override
     def weights(self, squared_norms: FloatArray) -> FloatArray:
         return np.ones_like(squared_norms, dtype=np.float64)
+
+    @override
+    def second_derivatives(self, squared_norms: FloatArray) -> FloatArray:
+        return np.zeros_like(squared_norms, dtype=np.float64)

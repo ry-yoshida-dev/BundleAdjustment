@@ -10,9 +10,12 @@ class RobustLoss(ABC):
     Function ρ of the squared whitened residual s of one observation.
 
     Bundle adjustment minimizes ``0.5 * Σ ρ(s)``, where ``s = rᵀ Σ⁻¹ r`` for the
-    reprojection error r and its covariance Σ, and weights each observation by
-    ``ρ'(s)`` in the normal equations. A loss with ``ρ(s) = s`` near zero keeps the
-    weights of small errors, and a sublinear growth reduces those of outliers.
+    reprojection error r and its covariance Σ. The normal equations use ρ'(s) and
+    ρ''(s) through the corrector of Triggs et al. as in Ceres: residuals and
+    Jacobians are scaled by √ρ', and where ρ'' > 0 the Jacobian is corrected so
+    that the Gauss-Newton matrix matches the second-order model of ρ. A loss with
+    ``ρ(s) = s`` near zero keeps the weights of small errors, and a sublinear
+    growth reduces those of outliers.
     """
 
     @abstractmethod
@@ -22,3 +25,7 @@ class RobustLoss(ABC):
     @abstractmethod
     def weights(self, squared_norms: FloatArray) -> FloatArray:
         """Return ρ'(s) for squared whitened residuals of any shape."""
+
+    @abstractmethod
+    def second_derivatives(self, squared_norms: FloatArray) -> FloatArray:
+        """Return ρ''(s) for squared whitened residuals of any shape."""

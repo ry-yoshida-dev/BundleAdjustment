@@ -31,3 +31,10 @@ class HuberLoss(ScaledLoss):
     def weights(self, squared_norms: FloatArray) -> FloatArray:
         root = np.sqrt(np.maximum(squared_norms, self.scale**2))
         return np.where(squared_norms <= self.scale**2, 1.0, self.scale / root)
+
+    @override
+    def second_derivatives(self, squared_norms: FloatArray) -> FloatArray:
+        root = np.sqrt(np.maximum(squared_norms, self.scale**2))
+        return np.where(
+            squared_norms <= self.scale**2, 0.0, -0.5 * self.scale / root**3
+        )

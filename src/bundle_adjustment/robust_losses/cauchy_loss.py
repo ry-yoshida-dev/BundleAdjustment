@@ -26,3 +26,9 @@ class CauchyLoss(ScaledLoss):
     @override
     def weights(self, squared_norms: FloatArray) -> FloatArray:
         return 1.0 / (1.0 + squared_norms / self.scale**2)
+
+    @override
+    def second_derivatives(self, squared_norms: FloatArray) -> FloatArray:
+        squared_scale = self.scale**2
+        ratio: FloatArray = 1.0 + squared_norms / squared_scale
+        return -1.0 / (squared_scale * ratio * ratio)
