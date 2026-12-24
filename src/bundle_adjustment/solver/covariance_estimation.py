@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from array_type import BoolArray, FloatArray
-from scipy.linalg.lapack import dpotrf, dpotri
+from scipy.linalg.lapack import dpocon, dpotrf, dpotri
 
 from .batched import apply, transposed
 from .gauge_freedom import GaugeFreedom
@@ -12,7 +12,7 @@ from .keyed_sum import KeyedSum
 from .normal_equations import NormalEquations
 from .point_elimination import PointElimination
 
-_POINT_RANK_TOLERANCE = 1e-12
+_RANK_TOLERANCE = 1e-12
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,8 @@ class CovarianceEstimation:
     eigenvalues below 1e-12 of its largest are undetermined, such as the ray of a
     point seen once, and are left out by inverting only the others. The reduced
     camera system is Jacobi-scaled to unit diagonal before its Cholesky
-    factorization. With a fixed gauge it is then inverted directly. With a free
+    factorization, and it counts as determined when LAPACK's estimate of its
+    reciprocal condition number exceeds the same 1e-12. With a fixed gauge it is then inverted directly. With a free
     gauge, its null space, the free similarity directions, is filled in by adding
     their projector, and the result is projected onto the complement of the full
     null space, which gives the Moore-Penrose inverse of the normal matrix: the
@@ -71,7 +72,7 @@ class CovarianceEstimation:
             If the free parameters are not determined beyond the gauge.
         """
         values, vectors = np.linalg.eigh(equations.point_matrices)
-        is_null = values <= _POINT_RANK_TOLERANCE * values[:, -1:]
+        is_null = values <= _RANK_TOLERANCE * values[:, -1:]
         inverse_values = np.where(is_null, 0.0, 1.0 / np.where(is_null, 1.0, values))
         inverse_points = (vectors * inverse_values[:, np.newaxis, :]) @ transposed(
             vectors
@@ -117,8 +118,16 @@ class CovarianceEstimation:
         if gauge.dimension > 0:
             basis, _ = np.linalg.qr(gauge.camera_basis / scales[:, np.newaxis])
             matrix += np.triu(basis @ basis.T)
+        magnitudes = np.abs(matrix)
+        column_sums: FloatArray = np.sum(magnitudes, axis=0) + np.sum(
+            np.triu(magnitudes, 1), axis=1
+        )
+        norm = float(np.max(column_sums))
         factor, info = dpotrf(matrix.T, lower=1, clean=0, overwrite_a=1)
-        if info != 0:
+        reciprocal_condition = 0.0
+        if info == 0:
+            reciprocal_condition, _ = dpocon(factor, norm, uplo="L")
+        if reciprocal_condition <= _RANK_TOLERANCE:
             raise np.linalg.LinAlgError(
                 "Invalid covariances: the free parameters are not determined beyond the gauge."
             )
