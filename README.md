@@ -7,6 +7,7 @@
 - **Scene**: intrinsics shared by any number of images, world-to-camera poses in any rotation representation, and world points.
 - **Observations**: pixels of points in images, each with its own covariance. An observation that a step makes invalid, such as a point crossing a camera plane, is deactivated and reported instead of stalling the adjustment (`InvalidObservationPolicy`).
 - **Fixed parameters**: rotations, camera center coordinates, single camera model parameters (such as the skew or a distortion coefficient), and points (such as control points). `ParameterMask.fixing_gauge` removes the similarity freedom of the scene.
+- **Tied parameters**: groups of camera model parameters of one intrinsic refined as one unknown (`IntrinsicTie`), such as the shared focal length `fx = fy` of COLMAP's `SIMPLE_*` models. Tied parameters share one column of the reduced camera system, whose Jacobian is the sum of theirs, so they stay exactly equal, and their covariances are those of the shared unknown.
 - **Covariances**: first-order covariances of every free parameter, optionally scaled by the a posteriori variance factor. With a free gauge, exactly the free similarity directions are removed (Moore-Penrose inverse).
 - **Termination**: Ceres defaults, a relative cost change of 1e-6, a relative step of 1e-8, and a gradient of 1e-10 of its initial value.
 
@@ -105,6 +106,16 @@ point_errors = np.sqrt(np.diagonal(covariance.points, axis1=1, axis2=2))  # (50,
 center_errors = np.sqrt(
     np.diagonal(covariance.camera_centers, axis1=1, axis2=2)
 )  # (4, 3)
+```
+
+For a shared focal length, tie `fx` and `fy`, which must start equal:
+
+```python
+mask = ParameterMask.fixing_gauge(
+    scene,
+    fixed_intrinsic_parameters={0: unused},
+    tied_intrinsic_parameters={0: [("fx", "fy")]},
+)
 ```
 
 For large global problems, choose the iterative solver:

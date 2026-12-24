@@ -2,6 +2,7 @@ from .active_problem import ActiveProblem
 from .bundle_state import BundleState
 from .covariance_estimation import CovarianceEstimation
 from .gauge_freedom import GaugeFreedom
+from .intrinsic_parameterization import IntrinsicParameterization
 from .linearization import Linearization
 from .normal_equations import NormalEquations
 from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
@@ -16,6 +17,7 @@ __all__ = [
     "BundleState",
     "CovarianceEstimation",
     "GaugeFreedom",
+    "IntrinsicParameterization",
     "Linearization",
     "NormalEquations",
     "ParameterLayout",

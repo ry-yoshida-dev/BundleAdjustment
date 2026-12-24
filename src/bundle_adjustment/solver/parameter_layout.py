@@ -7,6 +7,7 @@ import numpy as np
 from array_type import BoolArray, FloatArray, IntegerArray
 
 from ..parameter_mask import ParameterMask
+from .intrinsic_parameterization import IntrinsicParameterization
 
 POSE_PARAMETER_COUNT = 6
 """Rotation increment (3) and camera center (3) of each image."""
@@ -20,7 +21,8 @@ class ParameterLayout:
     The system has one block of six pose parameters per posed image, an image with
     any free pose parameter: the rotation increment δ of ``R ← exp([δ]×) R`` in the
     camera frame, then the camera center in the world. It has one block per
-    intrinsic with free parameters, holding only those. Pose blocks come first in
+    intrinsic with free parameters, holding one column per unknown: each free
+    parameter, except that tied parameters share one (``IntrinsicParameterization``). Pose blocks come first in
     image order, then intrinsic blocks grouped by width, narrowest first, so that
     blocks of one width share arrays without padding. The fixed entries of a posed
     image's block are pinned: their Jacobian columns are zero and their diagonal
@@ -28,20 +30,18 @@ class ParameterLayout:
 
     The C free camera parameters are numbered poses first in image order, then
     intrinsics in order, which is the order of public covariances;
-    ``free_positions`` maps them into the system.
+    ``free_positions`` maps them into the system, tied parameters to one position.
 
     Parameters
     ----------
     pose_free : BoolArray
         Whether each pose parameter is free, with shape (N, 6).
-    intrinsic_free : tuple[BoolArray, ...]
-        Whether each camera model parameter of each intrinsic is free, (P_k,).
+    intrinsic_parameterizations : tuple[IntrinsicParameterization, ...]
+        Columns of the camera model parameters of each intrinsic.
     free_points : BoolArray
         Whether each point is free, with shape (M,).
     pose_blocks : IntegerArray
         Pose block of each image, −1 for images whose pose is fixed, with shape (N,).
-    intrinsic_widths : tuple[int, ...]
-        Number of free parameters of each intrinsic.
     intrinsic_offsets : tuple[int, ...]
         System position of the first free parameter of each intrinsic, −1 for
         intrinsics without one.
@@ -52,10 +52,9 @@ class ParameterLayout:
     """
 
     pose_free: BoolArray
-    intrinsic_free: tuple[BoolArray, ...]
+    intrinsic_parameterizations: tuple[IntrinsicParameterization, ...]
     free_points: BoolArray
     pose_blocks: IntegerArray
-    intrinsic_widths: tuple[int, ...]
     intrinsic_offsets: tuple[int, ...]
     width_groups: tuple[tuple[int, ...], ...]
     system_size: int
@@ -69,7 +68,11 @@ class ParameterLayout:
         )
         is_posed = np.any(pose_free, axis=1)
         pose_blocks = np.where(is_posed, np.cumsum(is_posed) - 1, -1).astype(np.int64)
-        widths = [int(np.count_nonzero(free)) for free in mask.intrinsics]
+        parameterizations = tuple(
+            IntrinsicParameterization.create(free, mask.ties_of(index))
+            for index, free in enumerate(mask.intrinsics)
+        )
+        widths = [parameterization.width for parameterization in parameterizations]
         offset = POSE_PARAMETER_COUNT * int(np.count_nonzero(is_posed))
         offsets = [-1] * len(widths)
         groups: list[tuple[int, ...]] = []
@@ -83,13 +86,28 @@ class ParameterLayout:
             groups.append(members)
         return cls(
             pose_free=pose_free,
-            intrinsic_free=tuple(np.array(free) for free in mask.intrinsics),
+            intrinsic_parameterizations=parameterizations,
             free_points=np.array(mask.points),
             pose_blocks=pose_blocks,
-            intrinsic_widths=tuple(widths),
             intrinsic_offsets=tuple(offsets),
             width_groups=tuple(groups),
             system_size=offset,
+        )
+
+    @property
+    def intrinsic_free(self) -> tuple[BoolArray, ...]:
+        """Return whether each camera model parameter of each intrinsic is free, (P_k,)."""
+        return tuple(
+            parameterization.is_free
+            for parameterization in self.intrinsic_parameterizations
+        )
+
+    @cached_property
+    def intrinsic_widths(self) -> tuple[int, ...]:
+        """Return the number of unknowns of each intrinsic, its block width."""
+        return tuple(
+            parameterization.width
+            for parameterization in self.intrinsic_parameterizations
         )
 
     @cached_property
@@ -108,21 +126,35 @@ class ParameterLayout:
         images, entries = np.nonzero(self.pose_free)
         pose_positions = POSE_PARAMETER_COUNT * self.pose_blocks[images] + entries
         intrinsic_positions = [
-            self.intrinsic_positions(index)
-            for index, width in enumerate(self.intrinsic_widths)
-            if width > 0
+            self.intrinsic_parameter_positions(index)
+            for index in range(len(self.intrinsic_parameterizations))
         ]
         return np.concatenate([pose_positions, *intrinsic_positions]).astype(np.int64)
 
     def intrinsic_positions(self, index: int) -> IntegerArray:
-        """Return the system positions of the free parameters of one intrinsic."""
+        """Return the system positions of the unknowns of one intrinsic, its block columns."""
         offset = self.intrinsic_offsets[index]
         return np.arange(offset, offset + self.intrinsic_widths[index], dtype=np.int64)
 
+    def intrinsic_parameter_positions(self, index: int) -> IntegerArray:
+        """
+        Return the system position of each free parameter of one intrinsic.
+
+        Tied parameters share a position. The shape is (number of free parameters,).
+        """
+        parameterization = self.intrinsic_parameterizations[index]
+        columns = parameterization.columns[parameterization.is_free]
+        return (self.intrinsic_offsets[index] + columns).astype(np.int64)
+
     @property
     def camera_parameter_count(self) -> int:
-        """Return the number C of free camera parameters."""
+        """Return the number C of free camera parameters, tied ones counted each."""
         return len(self.free_positions)
+
+    @cached_property
+    def camera_unknown_count(self) -> int:
+        """Return the number of camera unknowns: C less the parameters tied to another."""
+        return self.system_size - int(np.count_nonzero(self.is_pinned))
 
     @cached_property
     def is_pinned(self) -> BoolArray:
@@ -147,9 +179,11 @@ class ParameterLayout:
         """
         Return the part of a system vector of one intrinsic, with shape (P_k,).
 
-        Fixed parameters get zeros.
+        Fixed parameters get zeros, and tied parameters the step of their unknown.
         """
-        free = self.intrinsic_free[index]
-        step = np.zeros(len(free), dtype=np.float64)
-        step[free] = system_vector[self.intrinsic_positions(index)]
+        parameterization = self.intrinsic_parameterizations[index]
+        step = np.zeros(parameterization.parameter_count, dtype=np.float64)
+        step[parameterization.is_free] = system_vector[
+            self.intrinsic_parameter_positions(index)
+        ]
         return step

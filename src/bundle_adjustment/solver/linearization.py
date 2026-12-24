@@ -29,7 +29,7 @@ class Linearization:
     ----------
     camera_jacobians : tuple[FloatArray, ...]
         J̃ of each block group's slots, with shape (S_g, 2, w_g); pinned columns
-        are zero.
+        are zero, and the column of tied intrinsic parameters is the sum of theirs.
     point_jacobians : FloatArray
         J̃ with respect to the point of the first E rows, with shape (E, 2, 3).
     residuals : FloatArray
@@ -85,10 +85,10 @@ class Linearization:
         for index, (model, rows) in enumerate(
             zip(state.camera_models, structure.intrinsic_rows, strict=True)
         ):
-            free = layout.intrinsic_free[index]
+            parameterization = layout.intrinsic_parameterizations[index]
             if len(rows) == 0:
                 parameter_derivatives.append(
-                    np.zeros((0, 2, int(np.count_nonzero(free))), dtype=np.float64)
+                    np.zeros((0, 2, parameterization.width), dtype=np.float64)
                 )
                 continue
             jacobians = model.jacobians(
@@ -96,7 +96,7 @@ class Linearization:
             )
             point_derivatives[rows] = jacobians.points
             is_valid[rows] &= jacobians.is_valid
-            parameter_derivatives.append(jacobians.parameters[:, :, free])
+            parameter_derivatives.append(parameterization.reduce(jacobians.parameters))
         is_valid &= np.all(np.isfinite(point_derivatives), axis=(1, 2))
         errors = evaluation.errors
         corrector, residuals = cls._corrector(errors, loss)

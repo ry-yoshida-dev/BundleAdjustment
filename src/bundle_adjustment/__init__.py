@@ -1,5 +1,6 @@
 from .adjustment_result import AdjustmentResult
 from .bundle_adjuster import BundleAdjuster
+from .intrinsic_tie import IntrinsicTie
 from .invalid_observation_policy import InvalidObservationPolicy
 from .linear_solver import LinearSolver
 from .observations import Observations
@@ -16,6 +17,7 @@ __all__ = [
     "BundleAdjuster",
     "CauchyLoss",
     "HuberLoss",
+    "IntrinsicTie",
     "InvalidObservationPolicy",
     "LinearSolver",
     "Observations",

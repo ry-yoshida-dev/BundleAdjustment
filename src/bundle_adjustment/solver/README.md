@@ -9,6 +9,7 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 | Component | Description |
 |---|---|
 | [parameter_layout.py](parameter_layout.py) | `ParameterLayout`: pose and intrinsic blocks of the reduced camera system |
+| [intrinsic_parameterization.py](intrinsic_parameterization.py) | `IntrinsicParameterization`: columns of one intrinsic's block, with tied parameters summed into one |
 | [problem_structure.py](problem_structure.py) | `ProblemStructure`: rows sorted by point, block groups, and block pairs, found once |
 | [block_group.py](block_group.py) | `BlockGroup`: blocks of one width, the observations that touch them, and their items |
 | [block_pair.py](block_pair.py) | `BlockPair`: nonzero blocks between two groups in U and in the Schur complement |

@@ -303,8 +303,8 @@ class BundleAdjuster:
         use_variance_factor : bool, default False
             Scale the covariances by the a posteriori variance factor
             ``Σ ρ'(s) s / (2 · O − rank)`` for O used observations, where the rank
-            of the normal matrix is the number of free parameters less the gauge
-            freedom and the undetermined point directions. ``Σ ρ'(s) s`` is the
+            of the normal matrix is the number of unknowns, tied parameters counting
+            once, less the gauge freedom and the undetermined point directions. ``Σ ρ'(s) s`` is the
             weighted sum of squares of the reweighted least-squares problem whose
             normal matrix is inverted, ``2 · cost`` for ``TrivialLoss``; under a
             robust loss it discounts outliers as their weights do.
@@ -333,7 +333,7 @@ class BundleAdjuster:
         factor = 1.0
         if use_variance_factor:
             rank = (
-                layout.camera_parameter_count
+                layout.camera_unknown_count
                 + 3 * structure.point_count
                 - estimation.rank_deficiency
             )
@@ -358,10 +358,10 @@ class BundleAdjuster:
         ]
         intrinsics: list[FloatArray] = []
         for index, free in enumerate(layout.intrinsic_free):
+            # Tied parameters share a position, so their rows and columns repeat: T Σ Tᵀ.
+            positions = layout.intrinsic_parameter_positions(index)
             covariance = np.zeros((len(free), len(free)), dtype=np.float64)
-            if layout.intrinsic_widths[index] > 0:
-                positions = layout.intrinsic_positions(index)
-                covariance[np.ix_(free, free)] = camera[np.ix_(positions, positions)]
+            covariance[np.ix_(free, free)] = camera[np.ix_(positions, positions)]
             intrinsics.append(covariance)
         free_positions = layout.free_positions
         return ReconstructionCovariance(

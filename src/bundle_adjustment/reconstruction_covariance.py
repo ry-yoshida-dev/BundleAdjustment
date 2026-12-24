@@ -11,7 +11,9 @@ class ReconstructionCovariance:
     """
     First-order covariances of the parameters of a reconstruction.
 
-    Entries of fixed parameters are zero. A pose is its rotation increment δ of
+    Entries of fixed parameters are zero. Tied parameters (``IntrinsicTie``) are one
+    unknown, so their variances and covariances with every other parameter are equal
+    and their correlation is one. A pose is its rotation increment δ of
     ``R ← exp([δ]×) R``, a rotation vector in the camera frame in radians, and its
     camera center C in the world.
 
@@ -30,7 +32,7 @@ class ReconstructionCovariance:
         the observations do not determine.
     camera_parameters : FloatArray
         Joint covariance of all free camera parameters, with shape (C, C), poses
-        first in image order, then intrinsics.
+        first in image order, then intrinsics; singular when parameters are tied.
     variance_factor : float
         Factor the covariances were scaled by: 1, or the a posteriori variance
         factor when requested.
