@@ -573,7 +573,88 @@ class TestCovariances:
             covariance.points[eliminated], expected_points, rtol=1e-6, atol=1e-12
         )
         np.testing.assert_array_equal(covariance.points[16:17], 0.0)
-        assert np.all(np.isnan(covariance.points[27:28]))
+        # The check point, triangulated from its own observations with the
+        # cameras of covariance Σ_c fixed: V⁻¹ + V⁻¹ Wᵀ Σ_c W V⁻¹.
+        check_mask = ParameterMask(
+            rotations=mask.rotations,
+            centers=mask.centers,
+            intrinsics=mask.intrinsics,
+            points=np.equal(np.arange(scene.truth.point_count), 27),
+        )
+        check_observations = Observations.isotropic(
+            scene.observations.image_indices[is_check],
+            scene.observations.point_indices[is_check],
+            scene.observations.pixels[is_check],
+        )
+        check = dense_problem(adjuster, start, check_observations, check_mask)
+        camera_jacobian = check.jacobian[:, layout.free_positions]
+        point_jacobian = check.jacobian[:, check.system_size :]
+        inverse_point = np.linalg.inv(point_jacobian.T @ point_jacobian)
+        transfer = inverse_point @ point_jacobian.T @ camera_jacobian
+        expected_check = inverse_point + transfer @ inverse[:count, :count] @ transfer.T
+        np.testing.assert_allclose(
+            covariance.points[27:28],
+            expected_check[np.newaxis],
+            rtol=1e-6,
+            atol=1e-9 * largest_magnitude(expected_check),
+        )
+
+    def test_check_points_match_monte_carlo(self) -> None:
+        """
+        Triangulated check points spread as predicted, and their residuals whiten.
+
+        The residual of a check point against its measurement has the
+        covariance of the measurement plus the predicted one, so its Mahalanobis
+        distance under their sum follows χ² with three degrees of freedom.
+        """
+        scene = make_scene(image_count=8, point_count=30, seed=21)
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
+        indices = [1, 4, 9, 16, 27]
+        roles = [CONTROL, CONTROL, CONTROL, CONTROL, CHECK]
+        deviation = 0.01
+        adjuster = BundleAdjuster()
+        covariance = adjuster.covariances(
+            scene.truth,
+            scene.observations,
+            mask,
+            priors=Priors(
+                control_points=_control_points(scene.truth, indices, roles, deviation)
+            ),
+        )
+        predicted = covariance.points[27:28]
+        assert np.all(np.isfinite(predicted))
+        combined = np.linalg.inv(predicted + deviation**2 * np.eye(3))
+        generator = np.random.default_rng(3)
+        positions: list[FloatArray] = []
+        distances: list[float] = []
+        for _ in range(150):
+            observations = Observations.isotropic(
+                scene.observations.image_indices,
+                scene.observations.point_indices,
+                scene.observations.pixels
+                + generator.normal(0.0, 1.0, scene.observations.pixels.shape),
+            )
+            offsets = generator.normal(0.0, deviation, (5, 3))
+            result = adjuster.adjust(
+                scene.truth,
+                observations,
+                mask,
+                Priors(
+                    control_points=_control_points(
+                        scene.truth, indices, roles, deviation, offsets=offsets
+                    )
+                ),
+            )
+            positions.append(result.reconstruction.points[27:28])
+            residuals = result.control_point_residuals
+            assert residuals is not None
+            difference = residuals.differences[4:5, :, np.newaxis]
+            distances.append(float(np.sum(difference * (combined @ difference))))
+        spread = np.std(np.concatenate(positions), axis=0)
+        np.testing.assert_allclose(
+            spread, np.sqrt(np.diagonal(predicted, axis1=1, axis2=2)).ravel(), rtol=0.2
+        )
+        assert float(np.mean(distances)) == pytest.approx(3.0, abs=0.6)
 
     def test_variance_factor_counts_the_control_points(self) -> None:
         """

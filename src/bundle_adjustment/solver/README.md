@@ -38,4 +38,5 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 | [block_diagonal_preconditioner.py](block_diagonal_preconditioner.py) | `BlockDiagonalPreconditioner`: inverted diagonal blocks of the reduced system or of U |
 | [gauge_freedom.py](gauge_freedom.py) | `GaugeFreedom`: similarity directions that the fixed parameters and the priors leave free |
 | [covariance_estimation.py](covariance_estimation.py) | `CovarianceEstimation`: scaled, gauge-aware inversion of the normal matrix |
+| [check_point_covariance.py](check_point_covariance.py) | `CheckPointCovariance`: predicted covariances of check points from their observations and the camera covariance |
 | [batched.py](batched.py) | Typed products over stacks of small matrices |

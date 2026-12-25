@@ -26,6 +26,7 @@ from .solver import (
     ActiveProblem,
     BundleState,
     CameraPriorTerms,
+    CheckPointCovariance,
     ConstrainedScene,
     CovarianceEstimation,
     GaugeFreedom,
@@ -399,9 +400,10 @@ class BundleAdjuster:
             Free parameters; ``None`` frees every parameter.
         use_variance_factor : bool, default False
             Scale the covariances by the a posteriori variance factor
-            ``Σ ρ'(s) s / (2 · O + 3 · K − rank)`` for O used observations and K
-            priors, weighted control points on fixed or observed points counting
-            among them, where the rank of the normal matrix is the number of unknowns,
+            ``Σ ρ'(s) s / (2 · O + R − rank)`` for O used observations and R
+            prior residuals, three per position or orientation prior and one per
+            scale bar, weighted control points on fixed, observed, or system
+            points counting among them, where the rank of the normal matrix is the number of unknowns,
             tied parameters counting once, less the gauge freedom and the
             undetermined point directions. ``Σ ρ'(s) s``, over observations and
             priors with their own losses, is the weighted sum of squares of the
@@ -412,7 +414,11 @@ class BundleAdjuster:
             Measurements of camera centers, camera orientations, control points,
             and distances between points; ``None`` for none.
             Fixed control points are fixed at their measured positions, and check
-            points and their observations are left out, as in ``adjust``. After
+            points and their observations are left out, as in ``adjust``; the
+            covariance of each check point is then predicted at its position in
+            ``reconstruction`` from its own observations and the covariance of
+            the cameras, ``V⁻¹ + V⁻¹ Wᵀ Σ_c W V⁻¹``, NaN where its observations
+            do not determine it. After
             estimating lever arms, pass ``AdjustmentResult.priors``, which
             hold the refined lever arms.
 
@@ -520,6 +526,15 @@ class BundleAdjuster:
             point_covariances[indices[is_measured_only]] = (
                 control_points.measurements.covariances[is_measured_only] * factor
             )
+            if np.any(control_points.is_excluded):
+                is_check_point = np.zeros(reconstruction.point_count, dtype=np.bool_)
+                is_check_point[indices[control_points.is_excluded]] = True
+                check_points = CheckPointCovariance.compute(
+                    context, state, scene.is_excluded, is_check_point, estimation.camera
+                )
+                point_covariances[check_points.points] = (
+                    check_points.covariances * factor
+                )
         poses = np.zeros((reconstruction.image_count, 6, 6), dtype=np.float64)
         blocks = 6 * np.arange(len(layout.posed_images))[:, np.newaxis] + np.arange(6)
         poses[layout.posed_images] = camera[

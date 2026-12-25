@@ -73,7 +73,12 @@ class AdjustmentResult[S: SingleRotation]:
         as adjusted, fixed ones zero, and check points as triangulated from the
         refined cameras, NaN for those that fail
         ``BundleAdjuster.check_point_parameters``, such as those seen validly by
-        fewer than two images; ``None`` without control points.
+        fewer than two images; ``None`` without control points. Their whitened
+        residuals use the measurement covariances alone. A check point's
+        residual also carries the error of its triangulation, whose covariance
+        ``BundleAdjuster.covariances`` predicts in ``points``; the Mahalanobis
+        distance under the sum of both follows χ² with three degrees of
+        freedom for consistent data.
     gauge_dimension : int
         Number of similarity degrees of freedom of the scene, each possibly
         combined with the lever arm, that neither the fixed parameters nor the

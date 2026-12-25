@@ -1,6 +1,7 @@
 from .active_problem import ActiveProblem
 from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
+from .check_point_covariance import CheckPointCovariance
 from .constrained_scene import ConstrainedScene
 from .covariance_estimation import CovarianceEstimation
 from .gauge_freedom import GaugeFreedom
@@ -32,6 +33,7 @@ __all__ = [
     "ActiveProblem",
     "BundleState",
     "CameraPriorTerms",
+    "CheckPointCovariance",
     "ConstrainedScene",
     "CovarianceEstimation",
     "GaugeFreedom",

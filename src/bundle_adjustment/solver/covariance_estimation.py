@@ -74,12 +74,7 @@ class CovarianceEstimation:
         numpy.linalg.LinAlgError
             If the free parameters are not determined beyond the gauge.
         """
-        values, vectors = np.linalg.eigh(equations.point_matrices)
-        is_null = values <= _RANK_TOLERANCE * values[:, -1:]
-        inverse_values = np.where(is_null, 0.0, 1.0 / np.where(is_null, 1.0, values))
-        inverse_points = (vectors * inverse_values[:, np.newaxis, :]) @ transposed(
-            vectors
-        )
+        inverse_points, is_null = cls.inverse_point_blocks(equations.point_matrices)
         is_pinned = equations.layout.is_pinned
         elimination = PointElimination.with_inverse(
             equations, inverse_points, is_pinned.astype(np.float64)
@@ -87,7 +82,7 @@ class CovarianceEstimation:
         camera = cls._camera_inverse(elimination, gauge)
         points: FloatArray = (
             inverse_points
-            + inverse_points @ cls._coupled(elimination, camera) @ inverse_points
+            + inverse_points @ cls.coupled(elimination, camera) @ inverse_points
         )
         is_determined = ~np.any(is_null, axis=1)
         if gauge.dimension > 0:
@@ -104,6 +99,33 @@ class CovarianceEstimation:
             rank_deficiency=gauge.dimension + int(np.count_nonzero(is_null)),
             gauge_dimension=gauge.dimension,
         )
+
+    @staticmethod
+    def inverse_point_blocks(
+        point_matrices: FloatArray,
+    ) -> tuple[FloatArray, BoolArray]:
+        """
+        Return the pseudo-inverse of each point block and its undetermined directions.
+
+        Parameters
+        ----------
+        point_matrices : FloatArray
+            Point blocks V_j, with shape (P, 3, 3).
+
+        Returns
+        -------
+        tuple[FloatArray, BoolArray]
+            Inverses with the directions of eigenvalues below 1e-12 of the
+            largest left out, (P, 3, 3), and whether each eigenvalue is left
+            out, (P, 3).
+        """
+        values, vectors = np.linalg.eigh(point_matrices)
+        is_null = values <= _RANK_TOLERANCE * values[:, -1:]
+        inverse_values = np.where(is_null, 0.0, 1.0 / np.where(is_null, 1.0, values))
+        inverse_points = (vectors * inverse_values[:, np.newaxis, :]) @ transposed(
+            vectors
+        )
+        return inverse_points, is_null
 
     @staticmethod
     def _camera_inverse(
@@ -145,7 +167,7 @@ class CovarianceEstimation:
         return upper * scales[:, np.newaxis] * scales[np.newaxis, :]
 
     @staticmethod
-    def _coupled(elimination: PointElimination, camera: FloatArray) -> FloatArray:
+    def coupled(elimination: PointElimination, camera: FloatArray) -> FloatArray:
         """Return ``W_jᵀ Σ_c W_j`` of each eliminated point, with shape (P_e, 3, 3)."""
         equations = elimination.equations
         structure = equations.structure
