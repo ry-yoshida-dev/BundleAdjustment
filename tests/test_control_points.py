@@ -283,6 +283,24 @@ class TestAdjustment:
         assert np.all(np.isfinite(residuals.differences[:4]))
         assert np.all(np.isfinite(residuals.root_mean_square))
 
+    def test_unobserved_check_point_is_not_reported(self, scene: Scene) -> None:
+        """A check point without observations is left as it was and reported as NaN."""
+        observations = _without_point(scene.observations, 31)
+        control_points = _control_points(scene.truth, [31], [CHECK])
+        for solver in LinearSolver:
+            result = BundleAdjuster(linear_solver=solver).adjust(
+                scene.truth,
+                observations,
+                scene.mask,
+                Priors(control_points=control_points),
+            )
+            residuals = result.control_point_residuals
+            assert residuals is not None
+            assert np.all(np.isnan(residuals.differences))
+            np.testing.assert_array_equal(
+                result.reconstruction.points[31:32], scene.truth.points[31:32]
+            )
+
     def test_robust_loss_resists_a_misidentified_marker(self, scene: Scene) -> None:
         offsets = np.zeros((5, 3))
         offsets[2] = [0.5, -0.4, 0.3]

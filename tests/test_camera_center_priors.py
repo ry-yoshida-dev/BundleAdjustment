@@ -401,6 +401,51 @@ class TestAdjustment:
         assert result.camera_center_residuals is None
 
 
+class TestDegenerateInputs:
+    def test_no_priors_behave_as_none(self, scene: Scene) -> None:
+        empty = CameraCenterPriors(
+            image_indices=np.zeros(0, dtype=np.int64),
+            measurements=PositionMeasurements(positions=np.zeros((0, 3))),
+        )
+        adjuster = BundleAdjuster()
+        start = perturbed(scene, seed=2)
+        with_empty = adjuster.adjust(
+            start, scene.observations, scene.mask, Priors(camera_centers=empty)
+        )
+        without = adjuster.adjust(start, scene.observations, scene.mask)
+        np.testing.assert_array_equal(
+            camera_centers(with_empty.reconstruction),
+            camera_centers(without.reconstruction),
+        )
+        assert with_empty.final_cost == without.final_cost
+        residuals = with_empty.camera_center_residuals
+        assert residuals is not None
+        assert residuals.count == 0
+        assert np.all(np.isnan(residuals.root_mean_square))
+
+    def test_undetermined_lever_arm_has_no_covariance(self, scene: Scene) -> None:
+        """
+        When all optical axes meet at one distance, the forward lever arm is the scale.
+
+        The adjustment still converges, but the covariances are undefined.
+        """
+        priors = Priors(
+            camera_centers=_priors(scene.truth, is_lever_arm_estimated=True)
+        )
+        adjuster = BundleAdjuster()
+        result = adjuster.adjust(
+            scene.truth, scene.observations, _free_mask(scene), priors
+        )
+        assert result.termination_reason is not TerminationReason.NO_PROGRESS
+        with pytest.raises(np.linalg.LinAlgError, match="not determined"):
+            _ = adjuster.covariances(
+                result.reconstruction,
+                scene.observations,
+                _free_mask(scene),
+                priors=priors.with_lever_arm(result.lever_arm),
+            )
+
+
 class TestValidation:
     def test_measurements_reject_invalid_input(self) -> None:
         with pytest.raises(ValueError, match="shape"):
