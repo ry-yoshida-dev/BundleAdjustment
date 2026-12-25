@@ -22,6 +22,7 @@ from .reconstruction import Reconstruction
 from .reconstruction_covariance import ReconstructionCovariance
 from .robust_loss import RobustLoss
 from .robust_losses import TrivialLoss
+from .scale_bars import ScaleBars
 from .solver import (
     ActiveProblem,
     BundleState,
@@ -447,7 +448,9 @@ class BundleAdjuster:
             covariance of each check point is then predicted at its position in
             ``reconstruction`` from its own observations and the covariance of
             the cameras, ``V⁻¹ + V⁻¹ Wᵀ Σ_c W V⁻¹``, NaN where its observations
-            do not determine it. After
+            do not determine it. A scale bar that ends at a free point without
+            a valid observation or a weighted control point is left out, and
+            that point is NaN like any undetermined point. After
             estimating lever arms, pass ``AdjustmentResult.priors``, which
             hold the refined lever arms.
 
@@ -468,6 +471,7 @@ class BundleAdjuster:
             is_placing_unobserved=False,
         )
         origin = self._world_origin(scene.reconstruction, priors)
+        priors = self._determinable_scale_bars(priors, scene, observations, origin)
         context = self._context(
             observations, scene.mask, priors, origin, is_reduced_system_formed=True
         )
@@ -751,6 +755,52 @@ class BundleAdjuster:
             )
         mean: FloatArray = np.mean(positions, axis=0)
         return mean
+
+    @staticmethod
+    def _determinable_scale_bars[S: SingleRotation](
+        priors: Priors | None,
+        scene: ConstrainedScene[S],
+        observations: Observations,
+        origin: FloatArray,
+    ) -> Priors | None:
+        """
+        Return ``priors`` without the scale bars that end at an undetermined point.
+
+        A free endpoint without a valid observation or a weighted control point
+        is undetermined, as an eliminated point would be: it takes up the
+        length of its bars, which then tell nothing about the rest, so they are
+        left out and the endpoint gets NaN like any undetermined point.
+        """
+        if priors is None or priors.scale_bars is None:
+            return priors
+        bars = priors.scale_bars
+        _, is_valid = BundleState.from_reconstruction(
+            scene.reconstruction, origin=origin
+        ).project(observations)
+        is_determinable = ~scene.mask.points | np.greater(
+            np.bincount(
+                observations.point_indices[is_valid & ~scene.is_excluded],
+                minlength=scene.reconstruction.point_count,
+            ),
+            0,
+        )
+        control_points = priors.control_points
+        if control_points is not None:
+            is_determinable[
+                control_points.point_indices[control_points.is_weighted]
+            ] = True
+        is_kept = np.all(is_determinable[bars.point_indices], axis=1)
+        return replace(
+            priors,
+            scale_bars=ScaleBars(
+                point_indices=bars.point_indices[is_kept],
+                distances=bars.distances[is_kept],
+                standard_deviations=bars.standard_deviations[is_kept],
+                loss=bars.loss,
+            )
+            if np.any(is_kept)
+            else None,
+        )
 
     @staticmethod
     def _control_points(priors: Priors | None) -> ControlPoints | None:

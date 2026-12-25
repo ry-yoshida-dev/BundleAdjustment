@@ -336,6 +336,35 @@ class TestCovariances:
                 atol=1e-12,
             )
 
+    def test_unobserved_endpoint_is_undetermined(self, scene: Scene) -> None:
+        """An endpoint without observations takes up its bar, which is left out."""
+        observations = scene.observations
+        is_kept = np.not_equal(observations.point_indices, 2)
+        without = Observations.isotropic(
+            observations.image_indices[is_kept],
+            observations.point_indices[is_kept],
+            observations.pixels[is_kept],
+        )
+        mask = _scale_free_mask(scene)
+        adjuster = BundleAdjuster()
+        covariance = adjuster.covariances(
+            scene.truth,
+            without,
+            mask,
+            priors=Priors(scale_bars=_scale_bars(scene.truth)),
+        )
+        assert np.all(np.isnan(covariance.points[2:3]))
+        others = ScaleBars.uniform(
+            np.delete(BAR_POINTS, 1, axis=0),
+            np.delete(_lengths(scene.truth.points, BAR_POINTS), 1),
+            0.001,
+        )
+        expected = adjuster.covariances(
+            scene.truth, without, mask, priors=Priors(scale_bars=others)
+        )
+        np.testing.assert_allclose(covariance.points[3:], expected.points[3:])
+        np.testing.assert_allclose(covariance.poses, expected.poses)
+
     def test_covariances_match_monte_carlo(self) -> None:
         """Noisy pixels and bar lengths spread the scale and the endpoints as predicted."""
         scene = make_scene(image_count=8, point_count=30, seed=11, target_spread=1.0)
