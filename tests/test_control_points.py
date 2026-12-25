@@ -621,6 +621,32 @@ class TestCovariances:
             weighted / redundancy, rel=1e-6
         )
 
+    def test_unobserved_control_point_takes_its_measurement(self, scene: Scene) -> None:
+        """Only its measurement knows a free point without observations."""
+        observations = _without_point(scene.observations, 29)
+        offsets = np.zeros((5, 3))
+        offsets[4] = [0.3, -0.2, 0.1]
+        control_points = _control_points(
+            scene.truth, [0, 7, 13, 25, 29], [CONTROL] * 5, offsets=offsets
+        )
+        priors = Priors(control_points=control_points)
+        adjuster = BundleAdjuster()
+        mask = _free_mask(scene)
+        result = adjuster.adjust(scene.truth, observations, mask, priors)
+        np.testing.assert_array_equal(
+            result.reconstruction.points[29:30],
+            control_points.measurements.positions[4:5],
+        )
+        residuals = result.control_point_residuals
+        assert residuals is not None
+        np.testing.assert_array_equal(residuals.differences[4:5], 0.0)
+        covariance = adjuster.covariances(
+            result.reconstruction, observations, mask, priors=priors
+        )
+        np.testing.assert_allclose(
+            covariance.points[29:30], control_points.measurements.covariances[4:5]
+        )
+
 
 class TestValidation:
     def test_roles(self) -> None:

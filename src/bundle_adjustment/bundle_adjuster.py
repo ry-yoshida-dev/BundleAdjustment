@@ -187,7 +187,8 @@ class BundleAdjuster:
         a camera, are handled by ``invalid_observation_policy``. Priors are always
         used; once they determine the similarity of the scene, the mask should not
         fix the gauge. Fixed control points are moved to their measured positions
-        and fixed. Check points and their observations are left out; afterwards
+        and fixed, and weighted control points on free points that no image
+        observes take their measured positions. Check points and their observations are left out; afterwards
         each check point is triangulated linearly from its rays through the
         refined cameras and refined by its reprojection errors with the cameras
         fixed, its observations keeping ``is_used`` false, and screened by
@@ -465,6 +466,19 @@ class BundleAdjuster:
         point_covariances = np.zeros((reconstruction.point_count, 3, 3))
         point_covariances[layout.free_points] = np.nan
         point_covariances[structure.points] = estimation.points * factor
+        # Weighted control points on free points without active observations are
+        # known only by their measurements.
+        control_points = self._control_points(priors)
+        if control_points is not None:
+            indices = control_points.point_indices
+            is_measured_only = (
+                control_points.is_weighted
+                & layout.free_points[indices]
+                & ~np.isin(indices, structure.points)
+            )
+            point_covariances[indices[is_measured_only]] = (
+                control_points.measurements.covariances[is_measured_only] * factor
+            )
         camera = estimation.camera * factor
         poses = np.zeros((reconstruction.image_count, 6, 6), dtype=np.float64)
         blocks = 6 * np.arange(len(layout.posed_images))[:, np.newaxis] + np.arange(6)

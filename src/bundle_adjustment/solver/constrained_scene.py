@@ -17,15 +17,19 @@ class ConstrainedScene[S: SingleRotation]:
     """
     The scene, mask, and observations that an adjustment uses after applying the control point roles.
 
-    Fixed control points are moved to their measured positions and fixed. The
-    observations of check points are excluded, so check points influence
+    Fixed control points are moved to their measured positions and fixed.
+    Weighted control points on free points that no image observes are moved to
+    their measured positions too, the only information about them, and stay
+    free; no observation refines them. The observations of check points are
+    excluded, so check points influence
     nothing: free and unobserved, they are not refined and do not fix the gauge,
     as fixing them would.
 
     Parameters
     ----------
     reconstruction : Reconstruction
-        Scene with the fixed control points at their measured positions.
+        Scene with the fixed control points, and the weighted ones on free
+        unobserved points, at their measured positions.
     mask : ParameterMask
         Mask with the fixed control points fixed.
     is_excluded : BoolArray
@@ -67,8 +71,15 @@ class ConstrainedScene[S: SingleRotation]:
         indices = control_points.point_indices
         is_fixed = control_points.is_fixed
         check_points = indices[control_points.is_excluded]
+        view_counts = np.bincount(
+            observations.point_indices, minlength=reconstruction.point_count
+        )
+        is_unobserved = np.equal(view_counts[indices], 0)
+        is_placed = is_fixed | (
+            control_points.is_weighted & is_unobserved & mask.points[indices]
+        )
         points = np.array(reconstruction.points)
-        points[indices[is_fixed]] = control_points.measurements.positions[is_fixed]
+        points[indices[is_placed]] = control_points.measurements.positions[is_placed]
         free_points = np.array(mask.points)
         free_points[indices[is_fixed]] = False
         return cls(

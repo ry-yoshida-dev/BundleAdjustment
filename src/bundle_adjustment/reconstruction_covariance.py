@@ -29,7 +29,8 @@ class ReconstructionCovariance:
         (P_k, P_k).
     points : FloatArray
         Covariance of each point, with shape (M, 3, 3), NaN for free points that
-        the observations do not determine.
+        the observations do not determine; the measurement covariance for
+        weighted control points on free points without observations.
     camera_parameters : FloatArray
         Joint covariance of all free camera parameters, with shape (C, C), poses
         first in image order, then intrinsics; singular when parameters are tied.
