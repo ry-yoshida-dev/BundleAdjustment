@@ -13,6 +13,7 @@ from bundle_adjustment import (
     SoftL1Loss,
     TrivialLoss,
 )
+from bundle_adjustment.solver import RobustCorrection
 
 LOSSES: list[RobustLoss] = [
     TrivialLoss(),
@@ -63,3 +64,31 @@ def test_rejects_invalid_scale(scale: float) -> None:
 
 def test_scaled_losses_share_the_base() -> None:
     assert all(isinstance(loss, ScaledLoss) for loss in LOSSES[1:])
+
+
+@pytest.mark.parametrize("loss", LOSSES, ids=[type(loss).__name__ for loss in LOSSES])
+@pytest.mark.parametrize("dimension", [2, 3])
+class TestRobustCorrection:
+    def test_gradient_is_exact(self, loss: RobustLoss, dimension: int) -> None:
+        """Mᵀ ẽ is ρ'(s) e, the gradient of ρ(s) / 2 with respect to e."""
+        errors = np.random.default_rng(dimension).normal(0.0, 2.0, (50, dimension))
+        correction = RobustCorrection.compute(errors, loss)
+        squared_norms = np.sum(errors * errors, axis=1)
+        gradients = (
+            np.swapaxes(correction.matrices, -1, -2)
+            @ correction.residuals[:, :, np.newaxis]
+        )[:, :, 0]
+        expected = loss.weights(squared_norms)[:, np.newaxis] * errors
+        np.testing.assert_allclose(gradients, expected, atol=1e-12)
+
+
+@pytest.mark.parametrize("dimension", [2, 3])
+def test_trivial_correction_keeps_errors(dimension: int) -> None:
+    """Without a loss beyond least squares, M is the identity and ẽ = e."""
+    errors = np.random.default_rng(dimension).normal(0.0, 1e-3, (5, dimension))
+    correction = RobustCorrection.compute(errors, TrivialLoss())
+    np.testing.assert_allclose(correction.residuals, errors)
+    np.testing.assert_allclose(
+        correction.matrices,
+        np.broadcast_to(np.eye(dimension), (5, dimension, dimension)),
+    )

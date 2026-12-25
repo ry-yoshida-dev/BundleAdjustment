@@ -97,6 +97,7 @@ class TestObservations:
         ("covariances", "message"),
         [
             (np.array([[1.0, 0.5], [0.0, 1.0]]), "symmetric"),
+            (np.array([[1e-8, 5e-9], [0.0, 1e-8]]), "symmetric"),
             (np.array([[1.0, 0.0], [0.0, -1.0]]), "positive definite"),
             (np.eye(3), "shape"),
         ],

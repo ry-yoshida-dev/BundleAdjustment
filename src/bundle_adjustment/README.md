@@ -10,6 +10,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations, w
 |---|---|
 | [reconstruction.py](reconstruction.py) | `Reconstruction`: shared intrinsics, per-image poses, and points |
 | [observations.py](observations.py) | `Observations`: observed pixels of points in images, with pixel covariances |
+| [covariance_matrices.py](covariance_matrices.py) | `CovarianceMatrices`: validation and whitening of measurement covariances |
 | [parameter_mask.py](parameter_mask.py) | `ParameterMask`: free, fixed, and tied parameters, and fixing of the gauge |
 | [intrinsic_tie.py](intrinsic_tie.py) | `IntrinsicTie`: camera model parameters of one intrinsic refined as one unknown |
 | [bundle_adjuster.py](bundle_adjuster.py) | `BundleAdjuster`: Levenberg-Marquardt refinement and covariance propagation |

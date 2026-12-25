@@ -11,6 +11,7 @@ from .bundle_state import BundleState
 from .observation_evaluation import ObservationEvaluation
 from .parameter_layout import ParameterLayout
 from .problem_structure import ProblemStructure
+from .robust_correction import RobustCorrection
 
 
 @dataclass(frozen=True)
@@ -18,12 +19,10 @@ class Linearization:
     """
     Whitened, robustly corrected Jacobians and residuals of the structure rows.
 
-    For the whitening matrix L, the whitened error e = L r, and s = |e|², the
-    corrector of Ceres (Triggs et al.) gives residuals ``ẽ = √ρ' / (1 − α) · e``
-    and Jacobians ``J̃ = √ρ' (I − α / s · e eᵀ) L J``, where α is the smaller root
-    of ``α²/2 − α − s ρ''/ρ' = 0`` when ρ'' > 0 and zero otherwise. Then
-    ``J̃ᵀ ẽ = ρ' Jᵀ Lᵀ e`` is the exact gradient and ``J̃ᵀ J̃`` the Gauss-Newton
-    model of the robust cost, positive semidefinite in both cases.
+    For the whitening matrix L and the whitened error e = L r, the corrector of
+    Ceres (``RobustCorrection``) gives residuals ẽ and Jacobians ``J̃ = M L J``,
+    so that ``J̃ᵀ ẽ`` is the exact gradient and ``J̃ᵀ J̃`` the Gauss-Newton model of
+    the robust cost.
 
     Parameters
     ----------
@@ -99,8 +98,8 @@ class Linearization:
             parameter_derivatives.append(parameterization.reduce(jacobians.parameters))
         is_valid &= np.all(np.isfinite(point_derivatives), axis=(1, 2))
         errors = evaluation.errors
-        corrector, residuals = cls._corrector(errors, loss)
-        row_whitening = corrector @ whitening[structure.rows]
+        correction = RobustCorrection.compute(errors, loss)
+        row_whitening = correction.matrices @ whitening[structure.rows]
         corrected = row_whitening @ point_derivatives
         rotated = corrected @ state.rotations[structure.row_images]
         pose_group = structure.groups[0]
@@ -132,36 +131,6 @@ class Linearization:
         return cls(
             camera_jacobians=tuple(camera_jacobians),
             point_jacobians=rotated[: structure.eliminated_count],
-            residuals=residuals,
+            residuals=correction.residuals,
             is_valid=is_valid,
         )
-
-    @staticmethod
-    def _corrector(
-        errors: FloatArray, loss: RobustLoss
-    ) -> tuple[FloatArray, FloatArray]:
-        """
-        Return the corrector matrices (V, 2, 2) and the corrected residuals (V, 2).
-
-        The matrices map whitened Jacobians to corrected ones.
-        """
-        squared_norms: FloatArray = np.sum(errors * errors, axis=1)
-        first = loss.weights(squared_norms)
-        second = loss.second_derivatives(squared_norms)
-        root = np.sqrt(np.maximum(first, 0.0))
-        is_corrected = (squared_norms > 0.0) & (second > 0.0) & (first > 0.0)
-        ratio = np.divide(second, first, out=np.zeros_like(second), where=is_corrected)
-        alpha = np.where(
-            is_corrected, 1.0 - np.sqrt(1.0 + 2.0 * squared_norms * ratio), 0.0
-        )
-        alpha_over_norm = np.divide(
-            alpha, squared_norms, out=np.zeros_like(alpha), where=is_corrected
-        )
-        corrector = -alpha_over_norm[:, np.newaxis, np.newaxis] * (
-            errors[:, :, np.newaxis] * errors[:, np.newaxis, :]
-        )
-        corrector[:, 0, 0] += 1.0
-        corrector[:, 1, 1] += 1.0
-        corrector *= root[:, np.newaxis, np.newaxis]
-        residuals = (root / (1.0 - alpha))[:, np.newaxis] * errors
-        return corrector, residuals

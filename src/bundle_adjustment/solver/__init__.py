@@ -9,6 +9,7 @@ from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
 from .point_elimination import PointElimination
 from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
+from .robust_correction import RobustCorrection
 from .schur_solver import SchurSolver
 
 __all__ = [
@@ -24,5 +25,6 @@ __all__ = [
     "PointElimination",
     "ProblemContext",
     "ProblemStructure",
+    "RobustCorrection",
     "SchurSolver",
 ]

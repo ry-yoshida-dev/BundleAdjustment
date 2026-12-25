@@ -7,6 +7,7 @@ import numpy.typing as npt
 from array_type import FloatArray, IntegerArray
 from rotation import SingleRotation
 
+from .covariance_matrices import CovarianceMatrices
 from .reconstruction import Reconstruction
 
 
@@ -56,20 +57,10 @@ class Observations:
         count = len(pixels)
         image_indices = self._indices(self.image_indices, count, "image indices")
         point_indices = self._indices(self.point_indices, count, "point indices")
-        covariances = np.array(self.covariances, dtype=np.float64, copy=True)
-        if covariances.shape == (2, 2):
-            covariances = np.array(np.broadcast_to(covariances, (count, 2, 2)))
-        if covariances.shape != (count, 2, 2):
-            raise ValueError(
-                f"Invalid covariances: must have shape (2, 2) or ({count}, 2, 2), got shape {covariances.shape}."
-            )
-        if not np.all(np.isfinite(covariances)):
-            raise ValueError("Invalid covariances: must be finite.")
-        if not np.allclose(covariances, np.swapaxes(covariances, -1, -2)):
-            raise ValueError("Invalid covariances: must be symmetric.")
-        if count > 0 and np.any(np.linalg.eigvalsh(covariances) <= 0.0):
-            raise ValueError("Invalid covariances: must be positive definite.")
-        for array in (image_indices, point_indices, pixels, covariances):
+        covariances = CovarianceMatrices.validated(
+            self.covariances, count, 2, "covariances"
+        )
+        for array in (image_indices, point_indices, pixels):
             array.setflags(write=False)
         object.__setattr__(self, "image_indices", image_indices)
         object.__setattr__(self, "point_indices", point_indices)
@@ -124,8 +115,7 @@ class Observations:
 
         ``L @ residual`` has the identity covariance.
         """
-        lower = np.linalg.cholesky(np.linalg.inv(self.covariances))
-        return np.swapaxes(lower, -1, -2)
+        return CovarianceMatrices.whitening(self.covariances)
 
     def validate_for[S: SingleRotation](
         self, reconstruction: Reconstruction[S]

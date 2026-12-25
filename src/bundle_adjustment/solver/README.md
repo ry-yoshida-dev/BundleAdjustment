@@ -18,7 +18,8 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 | [problem_context.py](problem_context.py) | `ProblemContext`: observations, blocks, and settings fixed during an adjustment |
 | [bundle_state.py](bundle_state.py) | `BundleState`: rotations, camera centers, camera models, and points as arrays, with evaluation and steps |
 | [observation_evaluation.py](observation_evaluation.py) | `ObservationEvaluation`: projections and robust costs reused by the linearization |
-| [linearization.py](linearization.py) | `Linearization`: whitened Jacobians and residuals with the corrector of Ceres |
+| [robust_correction.py](robust_correction.py) | `RobustCorrection`: the corrector of Ceres for whitened residuals of any dimension |
+| [linearization.py](linearization.py) | `Linearization`: whitened, robustly corrected Jacobians and residuals of the observations |
 | [active_problem.py](active_problem.py) | `ActiveProblem`: active observations with their structure and normal equations |
 | [normal_equations.py](normal_equations.py) | `NormalEquations`: camera blocks, point blocks, couplings, gradients, and the linear model |
 | [point_elimination.py](point_elimination.py) | `PointElimination`: the damped Schur complement, formed, applied, or as diagonal blocks |
