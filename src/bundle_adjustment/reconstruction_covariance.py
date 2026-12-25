@@ -34,9 +34,9 @@ class ReconstructionCovariance:
     camera_parameters : FloatArray
         Joint covariance of all free camera parameters, with shape (C, C), poses
         first in image order, then intrinsics; singular when parameters are tied.
-    lever_arm : FloatArray or None
-        Covariance of the estimated lever arm of the camera center priors, with
-        shape (3, 3); ``None`` when it is not estimated.
+    lever_arms : FloatArray or None
+        Covariance of each lever arm of the camera center priors, with shape
+        (L, 3, 3), zero for fixed ones; ``None`` without camera center priors.
     variance_factor : float
         Factor the covariances were scaled by: 1, or the a posteriori variance
         factor when requested.
@@ -51,6 +51,6 @@ class ReconstructionCovariance:
     intrinsics: Sequence[FloatArray]
     points: FloatArray
     camera_parameters: FloatArray
-    lever_arm: FloatArray | None
+    lever_arms: FloatArray | None
     variance_factor: float
     gauge_dimension: int

@@ -71,7 +71,7 @@ class DomedBlock:
             measurements=PositionMeasurements.per_axis(
                 self.antenna_positions, [0.03, 0.03, 0.05]
             ),
-            lever_arm=LEVER_ARM,
+            lever_arms=LEVER_ARM,
         )
         return Priors(
             camera_centers=camera_centers if is_camera_centers_used else None,

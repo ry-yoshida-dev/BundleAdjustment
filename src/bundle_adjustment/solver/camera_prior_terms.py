@@ -72,7 +72,7 @@ class CameraPriorTerms:
             )
         return cls(
             image_indices=priors.image_indices,
-            lever_arm_indices=np.zeros(priors.count, dtype=np.int64),
+            lever_arm_indices=priors.prior_lever_arm_indices,
             positions=priors.measurements.positions
             - (np.zeros(3) if origin is None else origin),
             whitening=priors.measurements.whitening_matrices,

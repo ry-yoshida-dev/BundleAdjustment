@@ -328,8 +328,8 @@ class BundleAdjuster:
             is_deactivated=is_initially_used & ~problem.is_active,
             residuals=residuals,
             priors=self._refined_priors(priors, state),
-            is_lever_arm_determined=bool(
-                np.all(gauge.is_auxiliary_determined[self._lever_arm_blocks(layout)])
+            is_lever_arm_determined=self._is_auxiliary_determined(
+                gauge, layout.lever_arm_blocks
             ),
             camera_center_residuals=(
                 None
@@ -393,8 +393,8 @@ class BundleAdjuster:
             Measurements of camera centers and control points; ``None`` for none.
             Fixed control points are fixed at their measured positions, and check
             points and their observations are left out, as in ``adjust``. After
-            estimating the lever arm, pass ``AdjustmentResult.priors``, which
-            hold the refined lever arm.
+            estimating lever arms, pass ``AdjustmentResult.priors``, which
+            hold the refined lever arms.
 
         Raises
         ------
@@ -501,12 +501,12 @@ class BundleAdjuster:
             intrinsics=intrinsics,
             points=point_covariances,
             camera_parameters=camera[np.ix_(free_positions, free_positions)],
-            lever_arm=(
+            lever_arms=(
                 None
-                if len(self._lever_arm_blocks(layout)) == 0
+                if priors is None or priors.camera_centers is None
                 else self._auxiliary_covariances(
-                    camera, layout, self._lever_arm_blocks(layout)
-                ).reshape(3, 3)
+                    camera, layout, layout.lever_arm_blocks
+                )
             ),
             variance_factor=factor,
             gauge_dimension=estimation.gauge_dimension,
@@ -524,7 +524,7 @@ class BundleAdjuster:
         is_lever_arm_free = (
             None
             if camera_center_priors is None
-            else np.array([camera_center_priors.is_lever_arm_estimated])
+            else camera_center_priors.is_each_lever_arm_estimated
         )
         return ProblemContext(
             observations=observations,
@@ -550,37 +550,42 @@ class BundleAdjuster:
         camera_center_priors = None if priors is None else priors.camera_centers
         return BundleState.from_reconstruction(
             reconstruction,
-            None
-            if camera_center_priors is None
-            else camera_center_priors.lever_arm[np.newaxis],
+            None if camera_center_priors is None else camera_center_priors.lever_arms,
             origin,
         )
 
     @staticmethod
     def _refined_priors(priors: Priors | None, state: BundleState) -> Priors | None:
-        """Return ``priors`` with the lever arm where the adjustment ended."""
+        """Return ``priors`` with the lever arms where the adjustment ended."""
         if priors is None or priors.camera_centers is None:
             return priors
         return replace(
             priors,
-            camera_centers=replace(
-                priors.camera_centers, lever_arm=state.lever_arms[0]
-            ),
+            camera_centers=replace(priors.camera_centers, lever_arms=state.lever_arms),
         )
 
     @staticmethod
-    def _lever_arm_blocks(layout: ParameterLayout) -> IntegerArray:
-        """Return the auxiliary blocks of the estimated lever arms."""
-        blocks = layout.lever_arm_blocks
-        return blocks[np.greater_equal(blocks, 0)]
+    def _is_auxiliary_determined(
+        gauge: GaugeFreedom, blocks: IntegerArray
+    ) -> BoolArray:
+        """Return whether each of some auxiliary blocks, −1 for fixed ones, is fixed or determined."""
+        is_determined = np.ones(len(blocks), dtype=np.bool_)
+        is_free = np.greater_equal(blocks, 0)
+        is_determined[is_free] = gauge.is_auxiliary_determined[blocks[is_free]]
+        return is_determined
 
     @staticmethod
     def _auxiliary_covariances(
         camera: FloatArray, layout: ParameterLayout, blocks: IntegerArray
     ) -> FloatArray:
-        """Return the covariance of each of some auxiliary blocks, with shape (n, 3, 3)."""
-        positions = layout.auxiliary_positions[blocks]
-        return camera[positions[:, :, np.newaxis], positions[:, np.newaxis, :]]
+        """Return the covariance of each of some auxiliary blocks, zero for −1, (n, 3, 3)."""
+        covariances = np.zeros((len(blocks), 3, 3), dtype=np.float64)
+        is_free = np.greater_equal(blocks, 0)
+        positions = layout.auxiliary_positions[blocks[is_free]]
+        covariances[is_free] = camera[
+            positions[:, :, np.newaxis], positions[:, np.newaxis, :]
+        ]
+        return covariances
 
     @staticmethod
     def _world_origin[S: SingleRotation](

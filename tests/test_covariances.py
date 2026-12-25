@@ -277,7 +277,7 @@ class TestCovariancesWithPriors:
                     [[4e-4, 1e-4, 0.0], [1e-4, 9e-4, 0.0], [0.0, 0.0, 2.5e-3]]
                 ),
             ),
-            lever_arm=lever_arm,
+            lever_arms=lever_arm,
             is_lever_arm_estimated=is_lever_arm_estimated,
             loss=CauchyLoss(scale=2.8),
         )
@@ -308,12 +308,12 @@ class TestCovariancesWithPriors:
             covariance.points, points, rtol=1e-6, atol=1e-8 * largest_magnitude(points)
         )
         if is_lever_arm_estimated:
-            assert covariance.lever_arm is not None
+            assert covariance.lever_arms is not None
             np.testing.assert_allclose(
-                covariance.lever_arm, camera[count:, count:], rtol=1e-6
+                covariance.lever_arms, camera[np.newaxis, count:, count:], rtol=1e-6
             )
         else:
-            assert covariance.lever_arm is None
+            np.testing.assert_array_equal(covariance.lever_arms, 0.0)
 
     def test_undetermined_lever_arm_gives_the_minimum_norm(self) -> None:
         """
@@ -340,10 +340,10 @@ class TestCovariancesWithPriors:
             rtol=1e-5,
             atol=1e-7 * largest_magnitude(camera),
         )
-        assert covariance.lever_arm is not None
+        assert covariance.lever_arms is not None
         np.testing.assert_allclose(
-            covariance.lever_arm,
-            camera[count:, count:],
+            covariance.lever_arms,
+            camera[np.newaxis, count:, count:],
             rtol=1e-5,
             atol=1e-7 * largest_magnitude(camera),
         )
@@ -389,7 +389,7 @@ class TestCovariancesWithPriors:
         result = adjuster.adjust(
             scene.truth, observations, mask, priors=Priors(camera_centers=priors)
         )
-        assert result.lever_arm is not None
+        assert result.lever_arms is not None
         covariance = adjuster.covariances(
             result.reconstruction,
             observations,

@@ -115,7 +115,7 @@ def dense_problem[S: SingleRotation](
     is_lever_arm_free = (
         None
         if camera_center_priors is None
-        else np.array([camera_center_priors.is_lever_arm_estimated])
+        else camera_center_priors.is_each_lever_arm_estimated
     )
     layout = ParameterLayout.from_mask(mask, is_lever_arm_free)
     context = ProblemContext(
@@ -132,9 +132,7 @@ def dense_problem[S: SingleRotation](
     )
     state = BundleState.from_reconstruction(
         reconstruction,
-        None
-        if camera_center_priors is None
-        else camera_center_priors.lever_arm[np.newaxis],
+        None if camera_center_priors is None else camera_center_priors.lever_arms,
     )
     rows = np.arange(observations.count)
     start = context.evaluate(state, rows)

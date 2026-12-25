@@ -12,7 +12,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 | [observations.py](observations.py) | `Observations`: observed pixels of points in images, with pixel covariances |
 | [covariance_matrices.py](covariance_matrices.py) | `CovarianceMatrices`: validation and whitening of measurement covariances |
 | [priors.py](priors.py) | `Priors`: external measurements that the adjustment fits besides the pixels |
-| [camera_center_priors.py](camera_center_priors.py) | `CameraCenterPriors`: measured camera centers with a fixed or estimated lever arm |
+| [camera_center_priors.py](camera_center_priors.py) | `CameraCenterPriors`: measured camera centers with a fixed or estimated lever arm per sensor |
 | [control_points.py](control_points.py) | `ControlPoints`: points with measured positions and their roles |
 | [control_point_role.py](control_point_role.py) | `ControlPointRole`: weighted, fixed, or check point |
 | [check_point_parameters.py](check_point_parameters.py) | `CheckPointParameters`: view count, triangulation angle, and reprojection error a triangulated check point must meet |
@@ -24,9 +24,9 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 | [linear_solver.py](linear_solver.py) | `LinearSolver`: dense or iterative solution of the reduced camera system |
 | [preconditioner.py](preconditioner.py) | `Preconditioner`: block-diagonal preconditioners of the iterative solver |
 | [invalid_observation_policy.py](invalid_observation_policy.py) | `InvalidObservationPolicy`: deactivation of observations that a step makes invalid |
-| [adjustment_result.py](adjustment_result.py) | `AdjustmentResult`: refined scene, the priors with the refined lever arm, costs, termination, gauge freedom, and residuals of observations and priors |
+| [adjustment_result.py](adjustment_result.py) | `AdjustmentResult`: refined scene, the priors with the refined lever arms, costs, termination, gauge freedom, and residuals of observations and priors |
 | [termination_reason.py](termination_reason.py) | `TerminationReason`: why the solver stopped |
-| [reconstruction_covariance.py](reconstruction_covariance.py) | `ReconstructionCovariance`: covariances of poses, camera centers, intrinsics, points, and the lever arm |
+| [reconstruction_covariance.py](reconstruction_covariance.py) | `ReconstructionCovariance`: covariances of poses, camera centers, intrinsics, points, and the lever arms |
 | [robust_loss.py](robust_loss.py) | `RobustLoss`: function of the squared whitened error and its derivatives |
 | [robust_losses/](robust_losses/README.md) | Trivial, Huber, soft L1, and Cauchy losses |
 | [solver/](solver/README.md) | Sparsity analysis, linearization, point elimination, linear solvers, and covariance estimation |

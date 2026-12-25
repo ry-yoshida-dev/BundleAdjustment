@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from array_type import FloatArray, IntegerArray
+from array_type import BoolArray, FloatArray, IntegerArray
 from rotation import SingleRotation
 
 from .position_measurements import PositionMeasurements
@@ -12,8 +12,8 @@ from .robust_loss import RobustLoss
 from .robust_losses import TrivialLoss
 
 
-def _zero_lever_arm() -> FloatArray:
-    return np.zeros(3, dtype=np.float64)
+def _zero_lever_arms() -> FloatArray:
+    return np.zeros((1, 3), dtype=np.float64)
 
 
 @dataclass(frozen=True)
@@ -22,19 +22,22 @@ class CameraCenterPriors:
     Measured positions of camera centers, such as GNSS fixes of the images.
 
     Each prior adds the residual ``r = C + Rᵀ l − C̄`` of its image, with the camera
-    center C, the world-to-camera rotation R, the lever arm l, and the measured
-    position C̄, whitened by its covariance Σ as ``L r`` with ``LᵀL = Σ⁻¹``: the
-    square-root information of a Ceres ``NormalPrior``, and the position prior of
-    COLMAP's pose-prior bundle adjustment. The adjustment minimizes
-    ``0.5 · ρ(rᵀ Σ⁻¹ r)`` for each prior together with the reprojection errors.
+    center C, the world-to-camera rotation R, the lever arm l of its sensor, and
+    the measured position C̄, whitened by its covariance Σ as ``L r`` with
+    ``LᵀL = Σ⁻¹``: the square-root information of a Ceres ``NormalPrior``, and the
+    position prior of COLMAP's pose-prior bundle adjustment. The adjustment
+    minimizes ``0.5 · ρ(rᵀ Σ⁻¹ r)`` for each prior together with the reprojection
+    errors.
 
-    The lever arm l is the offset of the measured point, such as the GNSS antenna
+    A lever arm l is the offset of the measured point, such as the GNSS antenna
     phase center, from the projection center, in the camera frame (x right, y
     down, z forward for the usual OpenCV-style cameras), the "GPS/INS offset" of
-    Metashape. It is either known and fixed, or one unknown shared by all priors;
-    it is then determined only if the images have different orientations, such as
-    flight lines in opposite directions, or control points fix the scene, which
-    ``AdjustmentResult.is_lever_arm_determined`` reports.
+    Metashape. Each prior names its lever arm, so that the cameras of a rig or of
+    several payloads, each with its own offset from one antenna, have their own.
+    Each lever arm is either known and fixed, or one unknown shared by its
+    priors; it is then determined only if their images have different
+    orientations, such as flight lines in opposite directions, or control points
+    fix the scene, which ``AdjustmentResult.is_lever_arm_determined`` reports.
 
     Parameters
     ----------
@@ -42,11 +45,15 @@ class CameraCenterPriors:
         Image of each prior, with shape (K,); an image may have several.
     measurements : PositionMeasurements
         Measured positions C̄ and their covariances, one per prior.
-    lever_arm : array_like, default zeros
-        Lever arm l in the camera frame, with shape (3,): its value, or its
-        starting value when estimated.
-    is_lever_arm_estimated : bool, default False
-        Whether to refine the lever arm as one unknown shared by all priors.
+    lever_arms : array_like, default zeros((1, 3))
+        Lever arms in the camera frame, with shape (L, 3), or (3,) for one: their
+        values, or their starting values when estimated.
+    lever_arm_indices : array_like or None, default None
+        Lever arm of each prior, with shape (K,); ``None`` gives every prior the
+        first.
+    is_lever_arm_estimated : array_like, default False
+        Whether to refine each lever arm, with shape (L,), or one value for all.
+        An estimated lever arm needs at least one prior.
     loss : RobustLoss, default TrivialLoss()
         Robust loss ρ of each prior's squared whitened residual, which bounds the
         influence of wrong fixes, such as GNSS multipath. A scale near
@@ -56,35 +63,94 @@ class CameraCenterPriors:
     Raises
     ------
     ValueError
-        If the indices do not match the measurements, an index is negative or not
-        an integer, or the lever arm is not three finite values.
+        If the indices do not match the measurements, an index is negative, not
+        an integer, or names no lever arm, a lever arm is not three finite
+        values, or an estimated lever arm has no prior.
     """
 
     image_indices: IntegerArray
     measurements: PositionMeasurements
-    lever_arm: FloatArray = field(default_factory=_zero_lever_arm)
-    is_lever_arm_estimated: bool = False
+    lever_arms: FloatArray = field(default_factory=_zero_lever_arms)
+    lever_arm_indices: IntegerArray | None = None
+    is_lever_arm_estimated: bool | BoolArray = False
     loss: RobustLoss = field(default_factory=TrivialLoss)
 
     def __post_init__(self) -> None:
         """Validate the priors and store read-only array copies."""
+        count = self.measurements.count
         image_indices = Reconstruction.index_vector(
-            self.image_indices, self.measurements.count, "prior image indices"
+            self.image_indices, count, "prior image indices"
         )
-        lever_arm = np.array(self.lever_arm, dtype=np.float64, copy=True)
-        if lever_arm.shape != (3,) or not np.all(np.isfinite(lever_arm)):
+        lever_arms = np.array(self.lever_arms, dtype=np.float64, copy=True)
+        if lever_arms.shape == (3,):
+            lever_arms = lever_arms[np.newaxis]
+        if (
+            lever_arms.ndim != 2
+            or lever_arms.shape[1] != 3
+            or len(lever_arms) == 0
+            or not np.all(np.isfinite(lever_arms))
+        ):
             raise ValueError(
-                f"Invalid lever arm: must be three finite values, got {lever_arm}."
+                "Invalid lever arms: must be finite with shape (L, 3), "
+                + f"got shape {lever_arms.shape}."
             )
-        image_indices.setflags(write=False)
-        lever_arm.setflags(write=False)
-        object.__setattr__(self, "image_indices", image_indices)
-        object.__setattr__(self, "lever_arm", lever_arm)
+        lever_count = len(lever_arms)
+        lever_arm_indices = (
+            np.zeros(count, dtype=np.int64)
+            if self.lever_arm_indices is None
+            else Reconstruction.index_vector(
+                self.lever_arm_indices, count, "lever arm indices"
+            )
+        )
+        if np.any(np.greater_equal(lever_arm_indices, lever_count)):
+            raise ValueError(
+                f"Invalid lever arm indices: must be less than {lever_count}."
+            )
+        is_estimated = np.array(
+            np.broadcast_to(
+                np.asarray(self.is_lever_arm_estimated, dtype=np.bool_), (lever_count,)
+            )
+        )
+        is_used = np.bincount(lever_arm_indices, minlength=lever_count) > 0
+        if np.any(is_estimated & ~is_used):
+            raise ValueError(
+                "Invalid lever arms: an estimated lever arm must have a prior."
+            )
+        for name, array in (
+            ("image_indices", image_indices),
+            ("lever_arms", lever_arms),
+            ("lever_arm_indices", lever_arm_indices),
+            ("is_lever_arm_estimated", is_estimated),
+        ):
+            array.setflags(write=False)
+            object.__setattr__(self, name, array)
 
     @property
     def count(self) -> int:
         """Return the number of priors K."""
         return len(self.image_indices)
+
+    @property
+    def lever_arm_count(self) -> int:
+        """Return the number of lever arms L."""
+        return len(self.lever_arms)
+
+    @property
+    def is_each_lever_arm_estimated(self) -> BoolArray:
+        """Return whether each lever arm is refined, with shape (L,)."""
+        return np.array(
+            np.broadcast_to(
+                np.asarray(self.is_lever_arm_estimated, dtype=np.bool_),
+                (self.lever_arm_count,),
+            )
+        )
+
+    @property
+    def prior_lever_arm_indices(self) -> IntegerArray:
+        """Return the lever arm of each prior, with shape (K,)."""
+        if self.lever_arm_indices is None:
+            return np.zeros(self.count, dtype=np.int64)
+        return self.lever_arm_indices
 
     def validate_for[S: SingleRotation](
         self, reconstruction: Reconstruction[S]

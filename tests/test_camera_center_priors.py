@@ -38,6 +38,7 @@ from .conftest import (
 from .dense_reference import DenseProblem, dense_problem
 
 LEVER_ARM = np.array([0.12, -0.3, 0.05])
+SECOND_LEVER_ARM = np.array([-0.2, 0.1, -0.15])
 FIXED_PARAMETERS = {0: ["skew"], 1: list(FIXED_DISTORTION)}
 
 
@@ -55,7 +56,7 @@ def _priors(
         measurements=PositionMeasurements.isotropic(
             antenna_positions(truth, LEVER_ARM)[indices], standard_deviation
         ),
-        lever_arm=np.zeros(3) if is_lever_arm_estimated else LEVER_ARM,
+        lever_arms=np.zeros(3) if is_lever_arm_estimated else LEVER_ARM,
         is_lever_arm_estimated=is_lever_arm_estimated,
         loss=TrivialLoss() if loss is None else loss,
     )
@@ -102,13 +103,14 @@ def _prior_problem(
     generator = np.random.default_rng(4)
     priors = CameraCenterPriors(
         image_indices=images,
+        lever_arm_indices=np.array([0, 1, 0, 1, 1, 0]),
         measurements=PositionMeasurements(
             positions=truth_antennas[images] + generator.normal(0.0, 0.3, (6, 3)),
             covariances=np.array(
                 [[0.04, 0.01, 0.0], [0.01, 0.09, -0.02], [0.0, -0.02, 0.05]]
             ),
         ),
-        lever_arm=LEVER_ARM + 0.1,
+        lever_arms=np.stack([LEVER_ARM + 0.1, LEVER_ARM - 0.2]),
         is_lever_arm_estimated=is_lever_arm_estimated,
         loss=loss,
     )
@@ -263,8 +265,8 @@ class TestAdjustment:
         np.testing.assert_allclose(
             result.reconstruction.points, scene.truth.points, atol=1e-6
         )
-        assert result.lever_arm is not None
-        np.testing.assert_array_equal(result.lever_arm, LEVER_ARM)
+        assert result.lever_arms is not None
+        np.testing.assert_array_equal(result.lever_arms, LEVER_ARM[np.newaxis])
         residuals = result.camera_center_residuals
         assert residuals is not None
         assert largest_magnitude(residuals.differences) < 1e-6
@@ -283,13 +285,76 @@ class TestAdjustment:
             _free_mask(scene),
             Priors(camera_centers=_priors(scene.truth, is_lever_arm_estimated=True)),
         )
-        assert result.lever_arm is not None
-        np.testing.assert_allclose(result.lever_arm, LEVER_ARM, atol=1e-6)
+        assert result.lever_arms is not None
+        np.testing.assert_allclose(result.lever_arms, LEVER_ARM[np.newaxis], atol=1e-6)
         np.testing.assert_allclose(
             camera_centers(result.reconstruction),
             camera_centers(scene.truth),
             atol=1e-6,
         )
+
+    def test_lever_arm_per_sensor_is_recovered(self) -> None:
+        """Two payloads with their own offsets from the antenna, both estimated."""
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        lever_arms = np.stack([LEVER_ARM, SECOND_LEVER_ARM])
+        sensors = np.arange(8) % 2
+        antennas = np.where(
+            np.equal(sensors, 0)[:, np.newaxis],
+            antenna_positions(scene.truth, LEVER_ARM),
+            antenna_positions(scene.truth, SECOND_LEVER_ARM),
+        )
+        priors = CameraCenterPriors(
+            image_indices=np.arange(8),
+            measurements=PositionMeasurements.isotropic(antennas, 0.01),
+            lever_arms=np.zeros((2, 3)),
+            lever_arm_indices=sensors,
+            is_lever_arm_estimated=True,
+        )
+        result = BundleAdjuster().adjust(
+            _moved_start(scene),
+            scene.observations,
+            _free_mask(scene),
+            Priors(camera_centers=priors),
+        )
+        np.testing.assert_array_equal(result.is_lever_arm_determined, [True, True])
+        assert result.lever_arms is not None
+        np.testing.assert_allclose(result.lever_arms, lever_arms, atol=1e-6)
+        np.testing.assert_allclose(
+            camera_centers(result.reconstruction),
+            camera_centers(scene.truth),
+            atol=1e-6,
+        )
+
+    def test_fixed_and_estimated_lever_arms_mix(self) -> None:
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        lever_arms = np.stack([LEVER_ARM, SECOND_LEVER_ARM])
+        sensors = np.arange(8) % 2
+        antennas = np.where(
+            np.equal(sensors, 0)[:, np.newaxis],
+            antenna_positions(scene.truth, LEVER_ARM),
+            antenna_positions(scene.truth, SECOND_LEVER_ARM),
+        )
+        priors = CameraCenterPriors(
+            image_indices=np.arange(8),
+            measurements=PositionMeasurements.isotropic(antennas, 0.01),
+            lever_arms=np.stack([LEVER_ARM, np.zeros(3)]),
+            lever_arm_indices=sensors,
+            is_lever_arm_estimated=np.array([False, True]),
+        )
+        adjuster = BundleAdjuster()
+        mask = _free_mask(scene)
+        result = adjuster.adjust(
+            _moved_start(scene), scene.observations, mask, Priors(camera_centers=priors)
+        )
+        assert result.lever_arms is not None
+        np.testing.assert_array_equal(result.lever_arms[:1], lever_arms[:1])
+        np.testing.assert_allclose(result.lever_arms[1:], lever_arms[1:], atol=1e-6)
+        covariance = adjuster.covariances(
+            result.reconstruction, scene.observations, mask, priors=result.priors
+        )
+        assert covariance.lever_arms is not None
+        np.testing.assert_array_equal(covariance.lever_arms[:1], 0.0)
+        assert np.all(np.linalg.eigvalsh(covariance.lever_arms[1:]) > 0.0)
 
     def test_residuals_are_metric_and_whitened(self, scene: Scene) -> None:
         """Reported residuals are ``C + Rᵀ l − C̄`` and their whitening by the covariance."""
@@ -302,7 +367,7 @@ class TestAdjustment:
         priors = CameraCenterPriors(
             image_indices=np.arange(truth.image_count),
             measurements=PositionMeasurements.per_axis(measured, deviations),
-            lever_arm=LEVER_ARM,
+            lever_arms=LEVER_ARM,
         )
         result = BundleAdjuster().adjust(
             truth, scene.observations, _free_mask(scene), Priors(camera_centers=priors)
@@ -329,7 +394,7 @@ class TestAdjustment:
             priors = CameraCenterPriors(
                 image_indices=np.arange(truth.image_count),
                 measurements=PositionMeasurements.isotropic(measured, 0.01),
-                lever_arm=LEVER_ARM,
+                lever_arms=LEVER_ARM,
                 loss=loss,
             )
             result = BundleAdjuster().adjust(
@@ -392,12 +457,12 @@ class TestAdjustment:
             camera_centers(dense.reconstruction),
             atol=1e-6,
         )
-        assert dense.lever_arm is not None and iterative.lever_arm is not None
-        np.testing.assert_allclose(iterative.lever_arm, dense.lever_arm, atol=1e-6)
+        assert dense.lever_arms is not None and iterative.lever_arms is not None
+        np.testing.assert_allclose(iterative.lever_arms, dense.lever_arms, atol=1e-6)
 
     def test_without_priors_nothing_is_reported(self, scene: Scene) -> None:
         result = BundleAdjuster().adjust(scene.truth, scene.observations, scene.mask)
-        assert result.lever_arm is None
+        assert result.lever_arms is None
         assert result.camera_center_residuals is None
 
 
@@ -444,8 +509,8 @@ class TestDegenerateInputs:
             result.reconstruction, scene.observations, mask, priors=result.priors
         )
         assert covariance.gauge_dimension == 1
-        assert covariance.lever_arm is not None
-        assert np.all(np.isfinite(covariance.lever_arm))
+        assert covariance.lever_arms is not None
+        assert np.all(np.isfinite(covariance.lever_arms))
 
     def test_determined_lever_arm_is_reported(self) -> None:
         scene = make_scene(image_count=8, point_count=30, seed=3, target_spread=1.0)
@@ -509,7 +574,21 @@ class TestValidation:
             _ = CameraCenterPriors(
                 image_indices=np.array([0, 1]),
                 measurements=measurements,
-                lever_arm=np.zeros(2),
+                lever_arms=np.zeros(2),
+            )
+        with pytest.raises(ValueError, match="less than 2"):
+            _ = CameraCenterPriors(
+                image_indices=np.array([0, 1]),
+                measurements=measurements,
+                lever_arms=np.zeros((2, 3)),
+                lever_arm_indices=np.array([0, 2]),
+            )
+        with pytest.raises(ValueError, match="must have a prior"):
+            _ = CameraCenterPriors(
+                image_indices=np.array([0, 1]),
+                measurements=measurements,
+                lever_arms=np.zeros((2, 3)),
+                is_lever_arm_estimated=True,
             )
 
     def test_adjust_rejects_missing_images(self, scene: Scene) -> None:

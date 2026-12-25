@@ -44,12 +44,13 @@ class AdjustmentResult[S: SingleRotation]:
         with check points triangulated, with shape (O, 2), NaN where the
         projection is invalid.
     priors : Priors or None
-        The priors of the adjustment with the lever arm refined when it was
-        estimated; pass them to ``BundleAdjuster.covariances`` so that it
-        linearizes where the adjustment ended. ``None`` without priors.
-    is_lever_arm_determined : bool
-        Whether the lever arm is fixed or determined by the observations and
-        priors. An estimated lever arm that can compensate a similarity of the
+        The priors of the adjustment with the estimated lever arms refined; pass
+        them to ``BundleAdjuster.covariances`` so that it linearizes where the
+        adjustment ended. ``None`` without priors.
+    is_lever_arm_determined : BoolArray
+        Whether each lever arm of the camera center priors is fixed or
+        determined by the observations and priors, with shape (L,), empty
+        without them. An estimated lever arm that can compensate a similarity of the
         scene, such as the forward lever arm and the scale when all optical
         axes meet, or the whole lever arm and the translation when all images
         share one orientation, is not, and adds to ``gauge_dimension``.
@@ -82,14 +83,14 @@ class AdjustmentResult[S: SingleRotation]:
     is_deactivated: BoolArray
     residuals: FloatArray
     priors: Priors | None
-    is_lever_arm_determined: bool
+    is_lever_arm_determined: BoolArray
     camera_center_residuals: PriorResiduals | None
     control_point_residuals: PriorResiduals | None
     gauge_dimension: int
 
     @property
-    def lever_arm(self) -> FloatArray | None:
-        """Return the lever arm of the camera center priors, refined when estimated, (3,); ``None`` without them."""
+    def lever_arms(self) -> FloatArray | None:
+        """Return the lever arms of the camera center priors, refined when estimated, (L, 3); ``None`` without them."""
         if self.priors is None or self.priors.camera_centers is None:
             return None
-        return self.priors.camera_centers.lever_arm
+        return self.priors.camera_centers.lever_arms
