@@ -9,6 +9,7 @@ from .batched import last_axis_length
 from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
 from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
+from .point_prior_terms import PointPriorTerms
 
 _SIMILARITY_DIMENSION = 7
 _RANK_TOLERANCE = 1e-10
@@ -47,6 +48,7 @@ class GaugeFreedom:
         layout: ParameterLayout,
         points: IntegerArray,
         camera_priors: CameraPriorTerms,
+        point_priors: PointPriorTerms,
     ) -> GaugeFreedom:
         """
         Find the free similarity directions.
@@ -61,6 +63,9 @@ class GaugeFreedom:
             Eliminated points, with shape (P_e,).
         camera_priors : CameraPriorTerms
             Camera center priors, whose residuals the free directions keep.
+        point_priors : PointPriorTerms
+            Weighted control points, whose residuals the free directions keep
+            where their points are eliminated.
         """
         pose_generators = cls._pose_generators(state)
         point_generators = cls._point_generators(state.points)
@@ -75,6 +80,9 @@ class GaugeFreedom:
                     -1, _SIMILARITY_DIMENSION
                 ),
                 camera_prior_motions.reshape(-1, _SIMILARITY_DIMENSION),
+                point_generators[
+                    np.intersect1d(point_priors.point_indices, points)
+                ].reshape(-1, _SIMILARITY_DIMENSION),
             ]
         )
         norms = np.sqrt(

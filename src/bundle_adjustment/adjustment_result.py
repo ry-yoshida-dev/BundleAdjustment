@@ -33,20 +33,26 @@ class AdjustmentResult[S: SingleRotation]:
     is_used : BoolArray
         Whether each observation took part until the end, with shape (O,): those
         that did not project validly in the input scene are left out, and so are
-        the deactivated ones.
+        the deactivated ones and those of check points.
     is_deactivated : BoolArray
         Whether each observation was used at the start but deactivated during the
         adjustment, because an accepted step made it project invalidly or its
         derivatives were invalid, with shape (O,).
     residuals : FloatArray
         Reprojection errors (projected minus observed pixels) in the refined scene,
-        with shape (O, 2), NaN where the projection is invalid.
+        with check points triangulated, with shape (O, 2), NaN where the
+        projection is invalid.
     lever_arm : FloatArray or None
         Lever arm of the camera center priors, refined when estimated, with shape
         (3,); ``None`` without camera center priors.
     camera_center_residuals : PriorResiduals or None
         Residuals ``C + Rᵀ l − C̄`` of the camera center priors in the refined
         scene; ``None`` without them.
+    control_point_residuals : PriorResiduals or None
+        Residuals ``X − X̄`` of all control points in their order: weighted ones
+        as adjusted, fixed ones zero, and check points as triangulated from the
+        refined cameras, NaN for those seen validly by fewer than two images;
+        ``None`` without control points.
     """
 
     reconstruction: Reconstruction[S]
@@ -59,3 +65,4 @@ class AdjustmentResult[S: SingleRotation]:
     residuals: FloatArray
     lever_arm: FloatArray | None
     camera_center_residuals: PriorResiduals | None
+    control_point_residuals: PriorResiduals | None

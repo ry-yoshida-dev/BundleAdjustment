@@ -11,6 +11,7 @@ from rotation import SingleRotation
 from bundle_adjustment import (
     BundleAdjuster,
     CameraCenterPriors,
+    ControlPoints,
     Observations,
     ParameterMask,
     Reconstruction,
@@ -21,6 +22,7 @@ from bundle_adjustment.solver import (
     BundleState,
     CameraPriorTerms,
     ParameterLayout,
+    PointPriorTerms,
     ProblemContext,
 )
 from bundle_adjustment.solver.batched import integers
@@ -99,13 +101,15 @@ def dense_problem[S: SingleRotation](
     observations: Observations,
     mask: ParameterMask,
     camera_center_priors: CameraCenterPriors | None = None,
+    control_points: ControlPoints | None = None,
 ) -> DenseProblem:
     """
     Return J̃ with columns the reduced camera system, then 3 per eliminated point.
 
     Each row's blocks are scattered into place, so the matrix is an independent
     reference for every product the solver forms blockwise. The rows of the
-    camera center priors follow those of the observations.
+    camera center priors follow those of the observations, then those of the
+    weighted control points on eliminated points.
     """
     is_lever_arm_free = (
         camera_center_priors is not None and camera_center_priors.is_lever_arm_estimated
@@ -121,6 +125,7 @@ def dense_problem[S: SingleRotation](
         chunk_entries=adjuster.chunk_entries,
         is_reduced_system_formed=True,
         camera_priors=CameraPriorTerms.create(camera_center_priors),
+        point_priors=PointPriorTerms.create(control_points),
     )
     state = BundleState.from_reconstruction(
         reconstruction,
@@ -153,13 +158,22 @@ def dense_problem[S: SingleRotation](
         prior_jacobian[3 * row : 3 * row + 3, priors.lever_arm_positions] = (
             priors.lever_arm_jacobians[row]
         )
+    point_priors = problem.equations.point_priors
+    point_jacobian = np.zeros((3 * len(point_priors.points), jacobian.shape[1]))
+    for row, point in enumerate(integers(point_priors.points)):
+        columns = size + 3 * point + np.arange(3)
+        point_jacobian[3 * row : 3 * row + 3, columns] = point_priors.jacobians[row]
     return DenseProblem(
         context=context,
         state=state,
         problem=problem,
-        jacobian=np.concatenate([jacobian, prior_jacobian]),
+        jacobian=np.concatenate([jacobian, prior_jacobian, point_jacobian]),
         residuals=np.concatenate(
-            [linearization.residuals.ravel(), priors.residuals.ravel()]
+            [
+                linearization.residuals.ravel(),
+                priors.residuals.ravel(),
+                point_priors.residuals.ravel(),
+            ]
         ),
         system_size=size,
         is_pinned=layout.is_pinned,

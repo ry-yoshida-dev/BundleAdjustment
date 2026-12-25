@@ -6,6 +6,7 @@ from array_type import FloatArray
 from rotation import SingleRotation
 
 from .camera_center_priors import CameraCenterPriors
+from .control_points import ControlPoints
 from .reconstruction import Reconstruction
 
 
@@ -18,16 +19,20 @@ class Priors:
     deformations that a similarity transform cannot, such as the doming of
     nadir images with mis-modelled radial distortion, or the drift of long
     corridors. Once they determine the seven similarity degrees of freedom,
-    such as three camera centers not on one line, the gauge must not be fixed by
-    the mask: fixed poses would override the measurements.
+    such as three camera centers or control points not on one line, the gauge
+    must not be fixed by the mask: fixed poses would override the measurements.
 
     Parameters
     ----------
     camera_centers : CameraCenterPriors or None, default None
         Measured camera centers, such as GNSS fixes; ``None`` for none.
+    control_points : ControlPoints or None, default None
+        Points with measured positions: weighted, fixed, or check points;
+        ``None`` for none.
     """
 
     camera_centers: CameraCenterPriors | None = None
+    control_points: ControlPoints | None = None
 
     def with_lever_arm(self, lever_arm: FloatArray | None) -> Priors:
         """
@@ -62,3 +67,5 @@ class Priors:
         """
         if self.camera_centers is not None:
             self.camera_centers.validate_for(reconstruction)
+        if self.control_points is not None:
+            self.control_points.validate_for(reconstruction)

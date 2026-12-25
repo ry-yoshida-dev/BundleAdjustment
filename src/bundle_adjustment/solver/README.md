@@ -22,6 +22,9 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 | [linearization.py](linearization.py) | `Linearization`: whitened, robustly corrected Jacobians and residuals of the observations |
 | [camera_prior_terms.py](camera_prior_terms.py) | `CameraPriorTerms`: camera center priors evaluated and linearized under the pose update |
 | [camera_prior_equations.py](camera_prior_equations.py) | `CameraPriorEquations`: pose, lever arm, and coupling blocks that the camera center priors add to the reduced system |
+| [point_prior_terms.py](point_prior_terms.py) | `PointPriorTerms`: weighted control points evaluated and linearized |
+| [point_prior_equations.py](point_prior_equations.py) | `PointPriorEquations`: point blocks and gradients that the weighted control points add before elimination |
+| [constrained_scene.py](constrained_scene.py) | `ConstrainedScene`: scene, mask, and excluded observations after applying the control point roles |
 | [residual_evaluation.py](residual_evaluation.py) | `ResidualEvaluation`: whitened residuals and robust costs of position priors |
 | [prior_evaluation.py](prior_evaluation.py) | `PriorEvaluation`: evaluation of all priors at one state |
 | [active_problem.py](active_problem.py) | `ActiveProblem`: active observations with their structure and normal equations |

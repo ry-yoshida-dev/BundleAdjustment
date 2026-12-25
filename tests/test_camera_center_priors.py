@@ -197,7 +197,7 @@ class TestLinearization:
         expected = float(-dense.residuals @ product - 0.5 * product @ product)
         actual = float(
             np.sum(equations.model_decreases(camera_step, point_steps))
-        ) + equations.prior_model_decrease(camera_step)
+        ) + equations.prior_model_decrease(camera_step, point_steps)
         assert actual == pytest.approx(expected, rel=1e-9)
 
     def test_dense_step_solves_the_damped_system(

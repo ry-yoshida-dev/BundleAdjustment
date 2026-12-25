@@ -110,13 +110,16 @@ class ActiveProblem:
         camera_priors = context.camera_priors.linearize(
             state, prior_evaluation.camera_centers, context.layout
         )
+        point_priors = context.point_priors.linearize(
+            prior_evaluation.points, structure
+        )
         return cls(
             is_active=active,
             structure=structure,
             evaluation=rows_evaluation,
             prior_evaluation=prior_evaluation,
             equations=NormalEquations.build(
-                linearization, structure, context.layout, camera_priors
+                linearization, structure, context.layout, camera_priors, point_priors
             ),
         )
 

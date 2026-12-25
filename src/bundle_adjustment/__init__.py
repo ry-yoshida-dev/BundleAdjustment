@@ -1,6 +1,8 @@
 from .adjustment_result import AdjustmentResult
 from .bundle_adjuster import BundleAdjuster
 from .camera_center_priors import CameraCenterPriors
+from .control_point_role import ControlPointRole
+from .control_points import ControlPoints
 from .covariance_matrices import CovarianceMatrices
 from .intrinsic_tie import IntrinsicTie
 from .invalid_observation_policy import InvalidObservationPolicy
@@ -22,6 +24,8 @@ __all__ = [
     "BundleAdjuster",
     "CameraCenterPriors",
     "CauchyLoss",
+    "ControlPointRole",
+    "ControlPoints",
     "CovarianceMatrices",
     "HuberLoss",
     "IntrinsicTie",

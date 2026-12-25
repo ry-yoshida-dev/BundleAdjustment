@@ -13,6 +13,8 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 | [covariance_matrices.py](covariance_matrices.py) | `CovarianceMatrices`: validation and whitening of measurement covariances |
 | [priors.py](priors.py) | `Priors`: external measurements that the adjustment fits besides the pixels |
 | [camera_center_priors.py](camera_center_priors.py) | `CameraCenterPriors`: measured camera centers with a fixed or estimated lever arm |
+| [control_points.py](control_points.py) | `ControlPoints`: points with measured positions and their roles |
+| [control_point_role.py](control_point_role.py) | `ControlPointRole`: weighted, fixed, or check point |
 | [position_measurements.py](position_measurements.py) | `PositionMeasurements`: measured world positions with their covariances |
 | [prior_residuals.py](prior_residuals.py) | `PriorResiduals`: metric and whitened residuals of position priors |
 | [parameter_mask.py](parameter_mask.py) | `ParameterMask`: free, fixed, and tied parameters, and fixing of the gauge |

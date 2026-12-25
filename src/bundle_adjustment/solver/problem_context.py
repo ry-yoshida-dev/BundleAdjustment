@@ -11,6 +11,7 @@ from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
 from .observation_evaluation import ObservationEvaluation
 from .parameter_layout import ParameterLayout
+from .point_prior_terms import PointPriorTerms
 from .prior_evaluation import PriorEvaluation
 from .problem_structure import ProblemStructure
 
@@ -40,6 +41,8 @@ class ProblemContext:
         Whether the reduced camera system is formed explicitly.
     camera_priors : CameraPriorTerms
         Camera center priors, possibly none.
+    point_priors : PointPriorTerms
+        Weighted control points, possibly none.
     """
 
     observations: Observations
@@ -51,6 +54,7 @@ class ProblemContext:
     chunk_entries: int
     is_reduced_system_formed: bool
     camera_priors: CameraPriorTerms
+    point_priors: PointPriorTerms
 
     def evaluate(
         self,
@@ -82,4 +86,7 @@ class ProblemContext:
 
     def evaluate_priors(self, state: BundleState) -> PriorEvaluation:
         """Evaluate all priors at ``state``."""
-        return PriorEvaluation(camera_centers=self.camera_priors.evaluate(state))
+        return PriorEvaluation(
+            camera_centers=self.camera_priors.evaluate(state),
+            points=self.point_priors.evaluate(state),
+        )

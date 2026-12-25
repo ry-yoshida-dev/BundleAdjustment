@@ -4,12 +4,12 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from array_type import FloatArray
+from array_type import BoolArray, FloatArray
 from camera_parameter import DerivativeMethod
 from rotation import SingleRotation
 
 from .adjustment_result import AdjustmentResult
-from .camera_center_priors import CameraCenterPriors
+from .control_points import ControlPoints
 from .invalid_observation_policy import InvalidObservationPolicy
 from .linear_solver import LinearSolver
 from .observations import Observations
@@ -25,13 +25,16 @@ from .solver import (
     ActiveProblem,
     BundleState,
     CameraPriorTerms,
+    ConstrainedScene,
     CovarianceEstimation,
     GaugeFreedom,
     ParameterLayout,
     PointElimination,
+    PointPriorTerms,
     ProblemContext,
     SchurSolver,
 )
+from .solver.batched import apply
 from .solver.schur_solvers import DenseSchurSolver, IterativeSchurSolver
 from .termination_reason import TerminationReason
 
@@ -177,7 +180,11 @@ class BundleAdjuster:
         Observations that a step makes invalid, such as by moving a point behind
         a camera, are handled by ``invalid_observation_policy``. Priors are always
         used; once they determine the similarity of the scene, the mask should not
-        fix the gauge.
+        fix the gauge. Fixed control points are moved to their measured positions
+        and fixed. Check points and their observations are left out; afterwards
+        each check point seen validly by at least two images is triangulated from
+        the refined cameras, with the cameras fixed, and its observations keep
+        ``is_used`` false.
 
         Parameters
         ----------
@@ -188,7 +195,7 @@ class BundleAdjuster:
         mask : ParameterMask or None, default None
             Free parameters; ``None`` frees every parameter.
         priors : Priors or None, default None
-            Measurements of camera centers; ``None`` for none.
+            Measurements of camera centers and control points; ``None`` for none.
 
         Raises
         ------
@@ -197,13 +204,17 @@ class BundleAdjuster:
             reconstruction.
         """
         mask = self._mask(reconstruction, observations, mask, priors)
-        camera_center_priors = None if priors is None else priors.camera_centers
-        context = self._context(observations, mask, camera_center_priors)
+        scene = ConstrainedScene[S].create(
+            reconstruction, observations, mask, self._control_points(priors)
+        )
+        context = self._context(observations, scene.mask, priors)
         layout = context.layout
-        state = self._state(reconstruction, camera_center_priors)
+        state = self._state(scene.reconstruction, priors)
         every_row = np.arange(observations.count)
         start = context.evaluate(state, every_row)
-        problem = ActiveProblem.create(context, state, start.is_valid, start, every_row)
+        problem = ActiveProblem.create(
+            context, state, start.is_valid & ~scene.is_excluded, start, every_row
+        )
         is_initially_used = problem.is_active
         solver = self._schur_solver(layout.system_size)
         initial_cost = problem.cost
@@ -257,7 +268,7 @@ class BundleAdjuster:
                         np.sum(
                             equations.model_decreases(camera_step, point_steps)[is_kept]
                         )
-                    ) + equations.prior_model_decrease(camera_step)
+                    ) + equations.prior_model_decrease(camera_step, point_steps)
                     is_accepted = (
                         predicted > 0.0 and decrease > self.min_gain_ratio * predicted
                     )
@@ -282,22 +293,40 @@ class BundleAdjuster:
             if damping > _MAX_DAMPING:
                 reason = TerminationReason.NO_PROGRESS
                 break
+        refined = state.to_reconstruction(reconstruction)
+        residuals = self._residuals(context, state, problem)
+        control_points = self._control_points(priors)
+        is_check_point_determined = np.zeros(0, dtype=np.bool_)
+        if control_points is not None and np.any(control_points.is_excluded):
+            refined, is_check_point_determined = self._triangulated(
+                refined, observations, scene.is_excluded, residuals, control_points
+            )
+        is_camera_center_prior_given = (
+            priors is not None and priors.camera_centers is not None
+        )
         return AdjustmentResult(
-            reconstruction=state.to_reconstruction(reconstruction),
+            reconstruction=refined,
             initial_cost=initial_cost,
             final_cost=problem.cost,
             iteration_count=iteration,
             termination_reason=reason,
             is_used=problem.is_active,
             is_deactivated=is_initially_used & ~problem.is_active,
-            residuals=self._residuals(context, state, problem),
-            lever_arm=None if camera_center_priors is None else state.lever_arm,
+            residuals=residuals,
+            lever_arm=state.lever_arm if is_camera_center_prior_given else None,
             camera_center_residuals=(
-                None
-                if camera_center_priors is None
-                else PriorResiduals(
+                PriorResiduals(
                     differences=problem.prior_evaluation.camera_centers.differences,
                     whitened=problem.prior_evaluation.camera_centers.errors,
+                )
+                if is_camera_center_prior_given
+                else None
+            ),
+            control_point_residuals=(
+                None
+                if control_points is None
+                else self._control_point_residuals(
+                    refined, control_points, is_check_point_determined
                 )
             ),
         )
@@ -334,7 +363,8 @@ class BundleAdjuster:
         use_variance_factor : bool, default False
             Scale the covariances by the a posteriori variance factor
             ``Σ ρ'(s) s / (2 · O + 3 · K − rank)`` for O used observations and K
-            priors, where the rank of the normal matrix is the number of unknowns,
+            priors, weighted control points on fixed or observed points counting
+            among them, where the rank of the normal matrix is the number of unknowns,
             tied parameters counting once, less the gauge freedom and the
             undetermined point directions. ``Σ ρ'(s) s``, over observations and
             priors with their own losses, is the weighted sum of squares of the
@@ -342,7 +372,10 @@ class BundleAdjuster:
             ``2 · cost`` for ``TrivialLoss``; under a robust loss it discounts
             outliers as their weights do.
         priors : Priors or None, default None
-            Measurements of camera centers; ``None`` for none.
+            Measurements of camera centers and control points; ``None`` for none.
+            Fixed control points are fixed at their measured positions, and check
+            points and their observations are left out, as in ``adjust``. After
+            estimating the lever arm, pass ``priors.with_lever_arm(result.lever_arm)``.
 
         Raises
         ------
@@ -353,19 +386,29 @@ class BundleAdjuster:
             If the free parameters are not determined beyond the gauge.
         """
         mask = self._mask(reconstruction, observations, mask, priors)
-        camera_center_priors = None if priors is None else priors.camera_centers
+        scene = ConstrainedScene[S].create(
+            reconstruction, observations, mask, self._control_points(priors)
+        )
         context = self._context(
-            observations, mask, camera_center_priors, is_reduced_system_formed=True
+            observations, scene.mask, priors, is_reduced_system_formed=True
         )
         layout = context.layout
-        state = self._state(reconstruction, camera_center_priors)
+        state = self._state(scene.reconstruction, priors)
         every_row = np.arange(observations.count)
         start = context.evaluate(state, every_row)
-        problem = ActiveProblem.create(context, state, start.is_valid, start, every_row)
+        problem = ActiveProblem.create(
+            context, state, start.is_valid & ~scene.is_excluded, start, every_row
+        )
         structure = problem.structure
         estimation = CovarianceEstimation.compute(
             problem.equations,
-            GaugeFreedom.create(state, layout, structure.points, context.camera_priors),
+            GaugeFreedom.create(
+                state,
+                layout,
+                structure.points,
+                context.camera_priors,
+                context.point_priors,
+            ),
         )
         factor = 1.0
         if use_variance_factor:
@@ -375,18 +418,30 @@ class BundleAdjuster:
                 - estimation.rank_deficiency
             )
             camera_prior_norms = problem.prior_evaluation.camera_centers.squared_norms
-            redundancy = 2 * structure.row_count + 3 * len(camera_prior_norms) - rank
+            # A control point on a free point without observations adds as many
+            # unknowns as equations, and its residual is not refined.
+            point_priors = context.point_priors
+            is_eliminated, _ = point_priors.eliminated(structure)
+            is_counted = is_eliminated | ~scene.mask.points[point_priors.point_indices]
+            point_prior_norms = problem.prior_evaluation.points.squared_norms[
+                is_counted
+            ]
+            redundancy = (
+                2 * structure.row_count
+                + 3 * (len(camera_prior_norms) + len(point_prior_norms))
+                - rank
+            )
             if redundancy <= 0:
                 raise ValueError(
                     "Invalid variance factor: the observations have no redundancy."
                 )
             squared_norms = problem.evaluation.squared_norms
-            weighted_sum = float(
-                np.sum(self.loss.weights(squared_norms) * squared_norms)
-            ) + float(
-                np.sum(
-                    context.camera_priors.loss.weights(camera_prior_norms)
-                    * camera_prior_norms
+            weighted_sum = sum(
+                float(np.sum(loss.weights(norms) * norms))
+                for loss, norms in (
+                    (self.loss, squared_norms),
+                    (context.camera_priors.loss, camera_prior_norms),
+                    (point_priors.loss, point_prior_norms),
                 )
             )
             factor = weighted_sum / redundancy
@@ -427,9 +482,10 @@ class BundleAdjuster:
         self,
         observations: Observations,
         mask: ParameterMask,
-        camera_center_priors: CameraCenterPriors | None,
+        priors: Priors | None,
         is_reduced_system_formed: bool | None = None,
     ) -> ProblemContext:
+        camera_center_priors = None if priors is None else priors.camera_centers
         is_lever_arm_free = (
             camera_center_priors is not None
             and camera_center_priors.is_lever_arm_estimated
@@ -448,16 +504,87 @@ class BundleAdjuster:
                 else is_reduced_system_formed
             ),
             camera_priors=CameraPriorTerms.create(camera_center_priors),
+            point_priors=PointPriorTerms.create(self._control_points(priors)),
         )
 
     @staticmethod
     def _state[S: SingleRotation](
-        reconstruction: Reconstruction[S],
-        camera_center_priors: CameraCenterPriors | None,
+        reconstruction: Reconstruction[S], priors: Priors | None
     ) -> BundleState:
+        camera_center_priors = None if priors is None else priors.camera_centers
         return BundleState.from_reconstruction(
             reconstruction,
             None if camera_center_priors is None else camera_center_priors.lever_arm,
+        )
+
+    @staticmethod
+    def _control_points(priors: Priors | None) -> ControlPoints | None:
+        return None if priors is None else priors.control_points
+
+    def _triangulated[S: SingleRotation](
+        self,
+        reconstruction: Reconstruction[S],
+        observations: Observations,
+        is_excluded: BoolArray,
+        residuals: FloatArray,
+        control_points: ControlPoints,
+    ) -> tuple[Reconstruction[S], BoolArray]:
+        """
+        Triangulate the check points from the refined cameras, which stay fixed.
+
+        The reprojection errors of the check points' observations in ``residuals``
+        are replaced by those after the triangulation.
+
+        Returns
+        -------
+        tuple[Reconstruction, BoolArray]
+            The scene with the triangulated check points, and whether each check
+            point was seen validly by at least two images, (G_c,).
+        """
+        check_points = control_points.point_indices[control_points.is_excluded]
+        rows = np.flatnonzero(is_excluded)
+        subset = Observations(
+            image_indices=observations.image_indices[rows],
+            point_indices=observations.point_indices[rows],
+            pixels=observations.pixels[rows],
+            covariances=observations.covariances[rows],
+        )
+        free_points = np.zeros(reconstruction.point_count, dtype=np.bool_)
+        free_points[check_points] = True
+        mask = ParameterMask(
+            rotations=np.zeros(reconstruction.image_count, dtype=np.bool_),
+            centers=np.zeros((reconstruction.image_count, 3), dtype=np.bool_),
+            intrinsics=[
+                np.zeros(len(intrinsic.camera_model.parameter_names()), dtype=np.bool_)
+                for intrinsic in reconstruction.intrinsics
+            ],
+            points=free_points,
+        )
+        result = self.adjust(reconstruction, subset, mask)
+        residuals[rows] = result.residuals
+        view_counts = np.bincount(
+            subset.point_indices[result.is_used], minlength=reconstruction.point_count
+        )
+        return result.reconstruction, view_counts[check_points] >= 2
+
+    @staticmethod
+    def _control_point_residuals[S: SingleRotation](
+        reconstruction: Reconstruction[S],
+        control_points: ControlPoints,
+        is_check_point_determined: BoolArray,
+    ) -> PriorResiduals:
+        """Return the residuals of all control points, NaN for undetermined check points."""
+        measurements = control_points.measurements
+        differences = (
+            reconstruction.points[control_points.point_indices] - measurements.positions
+        )
+        undetermined = np.flatnonzero(control_points.is_excluded)[
+            ~is_check_point_determined
+        ]
+        differences[undetermined] = np.nan
+        return PriorResiduals(
+            differences=differences,
+            whitened=apply(measurements.whitening_matrices, differences),
         )
 
     def _schur_solver(self, size: int) -> SchurSolver:
