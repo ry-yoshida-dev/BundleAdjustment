@@ -31,7 +31,7 @@ class CameraPriorTerms:
     image_indices : IntegerArray
         Image of each prior, with shape (K,).
     positions : FloatArray
-        Measured positions C̄, with shape (K, 3).
+        Measured positions C̄ relative to the state's origin, with shape (K, 3).
     whitening : FloatArray
         Whitening matrices L of the measurements, with shape (K, 3, 3).
     loss : RobustLoss
@@ -44,8 +44,20 @@ class CameraPriorTerms:
     loss: RobustLoss = field(default_factory=TrivialLoss)
 
     @classmethod
-    def create(cls, priors: CameraCenterPriors | None) -> CameraPriorTerms:
-        """Collect the terms of ``priors``; ``None`` gives no terms."""
+    def create(
+        cls, priors: CameraCenterPriors | None, origin: FloatArray | None = None
+    ) -> CameraPriorTerms:
+        """
+        Collect the terms of ``priors``; ``None`` gives no terms.
+
+        Parameters
+        ----------
+        priors : CameraCenterPriors or None
+            Camera center priors.
+        origin : FloatArray or None, default None
+            World origin of the solver's state, with shape (3,); ``None`` for the
+            world origin.
+        """
         if priors is None:
             return cls(
                 image_indices=np.zeros(0, dtype=np.int64),
@@ -54,7 +66,8 @@ class CameraPriorTerms:
             )
         return cls(
             image_indices=priors.image_indices,
-            positions=priors.measurements.positions,
+            positions=priors.measurements.positions
+            - (np.zeros(3) if origin is None else origin),
             whitening=priors.measurements.whitening_matrices,
             loss=priors.loss,
         )

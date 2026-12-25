@@ -28,7 +28,7 @@ class PointPriorTerms:
     point_indices : IntegerArray
         Point of each weighted control point, distinct, with shape (G,).
     positions : FloatArray
-        Measured positions X̄, with shape (G, 3).
+        Measured positions X̄ relative to the state's origin, with shape (G, 3).
     whitening : FloatArray
         Whitening matrices L of the measurements, with shape (G, 3, 3).
     loss : RobustLoss
@@ -41,8 +41,20 @@ class PointPriorTerms:
     loss: RobustLoss = field(default_factory=TrivialLoss)
 
     @classmethod
-    def create(cls, control_points: ControlPoints | None) -> PointPriorTerms:
-        """Collect the weighted control points; ``None`` gives no terms."""
+    def create(
+        cls, control_points: ControlPoints | None, origin: FloatArray | None = None
+    ) -> PointPriorTerms:
+        """
+        Collect the weighted control points; ``None`` gives no terms.
+
+        Parameters
+        ----------
+        control_points : ControlPoints or None
+            Control points of every role.
+        origin : FloatArray or None, default None
+            World origin of the solver's state, with shape (3,); ``None`` for the
+            world origin.
+        """
         if control_points is None:
             return cls(
                 point_indices=np.zeros(0, dtype=np.int64),
@@ -53,7 +65,8 @@ class PointPriorTerms:
         measurements = control_points.measurements
         return cls(
             point_indices=control_points.point_indices[is_weighted],
-            positions=measurements.positions[is_weighted],
+            positions=measurements.positions[is_weighted]
+            - (np.zeros(3) if origin is None else origin),
             whitening=measurements.whitening_matrices[is_weighted],
             loss=control_points.loss,
         )

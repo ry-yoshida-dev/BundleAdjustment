@@ -207,9 +207,10 @@ class BundleAdjuster:
         scene = ConstrainedScene[S].create(
             reconstruction, observations, mask, self._control_points(priors)
         )
-        context = self._context(observations, scene.mask, priors)
+        origin = self._world_origin(scene.reconstruction, priors)
+        context = self._context(observations, scene.mask, priors, origin)
         layout = context.layout
-        state = self._state(scene.reconstruction, priors)
+        state = self._state(scene.reconstruction, priors, origin)
         every_row = np.arange(observations.count)
         start = context.evaluate(state, every_row)
         problem = ActiveProblem.create(
@@ -293,7 +294,7 @@ class BundleAdjuster:
             if damping > _MAX_DAMPING:
                 reason = TerminationReason.NO_PROGRESS
                 break
-        refined = state.to_reconstruction(reconstruction)
+        refined = state.to_reconstruction(scene.reconstruction, scene.mask.points)
         residuals = self._residuals(context, state, problem)
         control_points = self._control_points(priors)
         is_check_point_determined = np.zeros(0, dtype=np.bool_)
@@ -397,11 +398,12 @@ class BundleAdjuster:
         scene = ConstrainedScene[S].create(
             reconstruction, observations, mask, self._control_points(priors)
         )
+        origin = self._world_origin(scene.reconstruction, priors)
         context = self._context(
-            observations, scene.mask, priors, is_reduced_system_formed=True
+            observations, scene.mask, priors, origin, is_reduced_system_formed=True
         )
         layout = context.layout
-        state = self._state(scene.reconstruction, priors)
+        state = self._state(scene.reconstruction, priors, origin)
         every_row = np.arange(observations.count)
         start = context.evaluate(state, every_row)
         problem = ActiveProblem.create(
@@ -492,6 +494,7 @@ class BundleAdjuster:
         observations: Observations,
         mask: ParameterMask,
         priors: Priors | None,
+        origin: FloatArray,
         is_reduced_system_formed: bool | None = None,
     ) -> ProblemContext:
         camera_center_priors = None if priors is None else priors.camera_centers
@@ -512,19 +515,44 @@ class BundleAdjuster:
                 if is_reduced_system_formed is None
                 else is_reduced_system_formed
             ),
-            camera_priors=CameraPriorTerms.create(camera_center_priors),
-            point_priors=PointPriorTerms.create(self._control_points(priors)),
+            camera_priors=CameraPriorTerms.create(camera_center_priors, origin),
+            point_priors=PointPriorTerms.create(self._control_points(priors), origin),
         )
 
     @staticmethod
     def _state[S: SingleRotation](
-        reconstruction: Reconstruction[S], priors: Priors | None
+        reconstruction: Reconstruction[S], priors: Priors | None, origin: FloatArray
     ) -> BundleState:
         camera_center_priors = None if priors is None else priors.camera_centers
         return BundleState.from_reconstruction(
             reconstruction,
             None if camera_center_priors is None else camera_center_priors.lever_arm,
+            origin,
         )
+
+    @staticmethod
+    def _world_origin[S: SingleRotation](
+        reconstruction: Reconstruction[S], priors: Priors | None
+    ) -> FloatArray:
+        """
+        Return the origin the solver measures positions from.
+
+        It is the mean of the measured positions, where the adjusted scene ends up,
+        or without priors the mean of the camera centers, so that projected
+        coordinates with large offsets converge like local ones.
+        """
+        measured: list[FloatArray] = [np.zeros((0, 3), dtype=np.float64)]
+        if priors is not None and priors.camera_centers is not None:
+            measured.append(priors.camera_centers.measurements.positions)
+        if priors is not None and priors.control_points is not None:
+            measured.append(priors.control_points.measurements.positions)
+        positions = np.concatenate(measured)
+        if len(positions) == 0:
+            positions = np.stack(
+                [extrinsic.camera_center for extrinsic in reconstruction.extrinsics]
+            )
+        mean: FloatArray = np.mean(positions, axis=0)
+        return mean
 
     @staticmethod
     def _control_points(priors: Priors | None) -> ControlPoints | None:

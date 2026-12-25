@@ -22,20 +22,28 @@ class BundleState:
     """
     Parameters of a reconstruction as arrays, as the solver updates them.
 
+    Camera centers and points are relative to a world origin, such as the mean of
+    the measured positions, so that the solver's relative tolerances and the
+    gauge analysis behave the same for projected coordinates with offsets of
+    millions of metres as for local ones. Rotations, intrinsics, and the lever arm
+    do not depend on the origin.
+
     Parameters
     ----------
     rotations : FloatArray
         World-to-camera rotation matrices with shape (N, 3, 3).
     centers : FloatArray
-        Camera centers in the world with shape (N, 3).
+        Camera centers relative to ``origin``, with shape (N, 3).
     camera_models : tuple[CameraModel, ...]
         Camera model of each of the K intrinsics.
     intrinsic_indices : IntegerArray
         Intrinsic of each image, with shape (N,).
     points : FloatArray
-        World points with shape (M, 3).
+        World points relative to ``origin``, with shape (M, 3).
     lever_arm : FloatArray
         Lever arm of the camera center priors in the camera frame, with shape (3,).
+    origin : FloatArray
+        World position that centers and points are relative to, with shape (3,).
     """
 
     rotations: FloatArray
@@ -44,10 +52,14 @@ class BundleState:
     intrinsic_indices: IntegerArray
     points: FloatArray
     lever_arm: FloatArray
+    origin: FloatArray
 
     @classmethod
     def from_reconstruction[S: SingleRotation](
-        cls, reconstruction: Reconstruction[S], lever_arm: FloatArray | None = None
+        cls,
+        reconstruction: Reconstruction[S],
+        lever_arm: FloatArray | None = None,
+        origin: FloatArray | None = None,
     ) -> BundleState:
         """
         Collect the parameters of ``reconstruction``.
@@ -59,24 +71,34 @@ class BundleState:
         lever_arm : FloatArray or None, default None
             Lever arm of the camera center priors, with shape (3,); ``None`` for
             a zero lever arm, as without priors.
+        origin : FloatArray or None, default None
+            World position to make centers and points relative to, with shape
+            (3,); ``None`` for the world origin.
         """
+        offset = (
+            np.zeros(3, dtype=np.float64)
+            if origin is None
+            else np.array(origin, dtype=np.float64)
+        )
         return cls(
             rotations=np.stack(
                 [extrinsic.rotation_matrix for extrinsic in reconstruction.extrinsics]
             ),
             centers=np.stack(
                 [extrinsic.camera_center for extrinsic in reconstruction.extrinsics]
-            ),
+            )
+            - offset,
             camera_models=tuple(
                 intrinsic.camera_model for intrinsic in reconstruction.intrinsics
             ),
             intrinsic_indices=np.array(reconstruction.intrinsic_indices),
-            points=np.array(reconstruction.points),
+            points=np.array(reconstruction.points) - offset,
             lever_arm=(
                 np.zeros(3, dtype=np.float64)
                 if lever_arm is None
                 else np.array(lever_arm, dtype=np.float64)
             ),
+            origin=offset,
         )
 
     def camera_points(self, observations: Observations) -> FloatArray:
@@ -211,6 +233,7 @@ class BundleState:
             intrinsic_indices=self.intrinsic_indices,
             points=self.points + point_step,
             lever_arm=self.lever_arm + layout.lever_arm_step(camera_step),
+            origin=self.origin,
         )
 
     def parameter_norm(self) -> float:
@@ -224,14 +247,23 @@ class BundleState:
         return float(np.linalg.norm(np.array(norms, dtype=np.float64)))
 
     def to_reconstruction[S: SingleRotation](
-        self, original: Reconstruction[S]
+        self, original: Reconstruction[S], is_point_free: BoolArray
     ) -> Reconstruction[S]:
         """
-        Return ``original`` with these parameters.
+        Return ``original`` with these parameters, in the world frame.
 
-        Rotations keep the representation of each original extrinsic.
+        Rotations keep the representation of each original extrinsic. Fixed
+        points keep their original values exactly, which a round trip through the
+        origin could round.
+
+        Parameters
+        ----------
+        original : Reconstruction
+            Scene the state was collected from.
+        is_point_free : BoolArray
+            Whether each point is free, with shape (M,).
         """
-        translations = -apply(self.rotations, self.centers)
+        translations = -apply(self.rotations, self.centers + self.origin)
         matrices = np.concatenate(
             [self.rotations, translations[:, :, np.newaxis]], axis=2
         )
@@ -253,5 +285,7 @@ class BundleState:
             intrinsics=intrinsics,
             extrinsics=extrinsics,
             intrinsic_indices=original.intrinsic_indices,
-            points=self.points,
+            points=np.where(
+                is_point_free[:, np.newaxis], self.points + self.origin, original.points
+            ),
         )

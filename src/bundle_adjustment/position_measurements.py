@@ -20,7 +20,9 @@ class PositionMeasurements:
 
     The positions must be in the world frame of the reconstruction, which is then
     metric and georeferenced, typically a local east-north-up or projected frame
-    in metres.
+    in metres. Offsets of projected coordinates, such as UTM eastings and
+    northings, need no reduction: the adjustment measures positions from their
+    mean internally.
 
     Parameters
     ----------
