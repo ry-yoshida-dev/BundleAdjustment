@@ -728,6 +728,55 @@ class TestCovariances:
             covariance.points[29:30], control_points.measurements.covariances[4:5]
         )
 
+    def test_control_point_seen_only_invalidly_takes_its_measurement(
+        self, scene: Scene
+    ) -> None:
+        """
+        A point seen once, from behind its camera at the start, is placed by its measurement.
+
+        Its observation then projects validly and refines it; at the stale start,
+        where it never reached its measurement, it gets no covariance.
+        """
+        observations = scene.observations
+        is_kept = ~(
+            np.equal(observations.point_indices, 5)
+            & np.not_equal(observations.image_indices, 0)
+        )
+        once = Observations.isotropic(
+            observations.image_indices[is_kept],
+            observations.point_indices[is_kept],
+            observations.pixels[is_kept],
+        )
+        center = camera_centers(scene.truth)[0:1]
+        points = scene.truth.points.copy()
+        points[5:6] = 2.0 * center - points[5:6]
+        start = Reconstruction(
+            intrinsics=scene.truth.intrinsics,
+            extrinsics=scene.truth.extrinsics,
+            intrinsic_indices=scene.truth.intrinsic_indices,
+            points=points,
+        )
+        control_points = _control_points(
+            scene.truth, [5, 0, 1, 4], [CONTROL] * 4, standard_deviation=0.01
+        )
+        priors = Priors(control_points=control_points)
+        adjuster = BundleAdjuster()
+        mask = _free_mask(scene)
+        result = adjuster.adjust(start, once, mask, priors)
+        is_seen = np.equal(once.point_indices, 5)
+        assert np.all(result.is_used[is_seen])
+        np.testing.assert_allclose(
+            result.reconstruction.points[5:6], scene.truth.points[5:6], atol=1e-6
+        )
+        covariance = adjuster.covariances(
+            result.reconstruction, once, mask, priors=priors
+        )
+        variances = np.diagonal(covariance.points[5:6], axis1=1, axis2=2)
+        assert np.all(np.isfinite(variances))
+        assert float(np.sum(variances)) < 3.0 * 0.01**2
+        stale = adjuster.covariances(start, once, mask, priors=priors)
+        assert np.all(np.isnan(stale.points[5:6]))
+
 
 class TestValidation:
     def test_roles(self) -> None:

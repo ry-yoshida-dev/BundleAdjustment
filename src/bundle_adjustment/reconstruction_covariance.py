@@ -30,7 +30,9 @@ class ReconstructionCovariance:
     points : FloatArray
         Covariance of each point, with shape (M, 3, 3), NaN for free points that
         the observations do not determine; the measurement covariance for
-        weighted control points on free points without observations. The
+        weighted control points on free points without active observations that
+        lie at their measurements, as ``adjust`` places them, and NaN for those
+        elsewhere. The
         endpoints of scale bars come from the reduced camera system, in which
         they are estimated.
     camera_parameters : FloatArray

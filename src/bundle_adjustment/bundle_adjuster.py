@@ -47,6 +47,7 @@ _DEFAULT_LOSS = TrivialLoss()
 _DEFAULT_CHECK_POINT_PARAMETERS = CheckPointParameters()
 _MIN_DAMPING = 1e-12
 _MAX_DAMPING = 1e16
+_PLACED_WHITENED_DISTANCE = 1e-6
 
 
 @dataclass(frozen=True)
@@ -209,8 +210,9 @@ class BundleAdjuster:
         a camera, are handled by ``invalid_observation_policy``. Priors are always
         used; once they determine the similarity of the scene, the mask should not
         fix the gauge. Fixed control points are moved to their measured positions
-        and fixed, and weighted control points on free points that no image
-        observes take their measured positions. Check points and their observations are left out; afterwards
+        and fixed, and weighted control points on free points without an
+        observation that projects validly at the start take their measured
+        positions, from which valid observations then refine them. Check points and their observations are left out; afterwards
         each check point is triangulated linearly from its rays through the
         refined cameras and refined by its reprojection errors with the cameras
         fixed, its observations keeping ``is_used`` false, and screened by
@@ -459,7 +461,11 @@ class BundleAdjuster:
         """
         mask = self._mask(reconstruction, observations, mask, priors)
         scene = ConstrainedScene[S].create(
-            reconstruction, observations, mask, self._control_points(priors)
+            reconstruction,
+            observations,
+            mask,
+            self._control_points(priors),
+            is_placing_unobserved=False,
         )
         origin = self._world_origin(scene.reconstruction, priors)
         context = self._context(
@@ -541,14 +547,23 @@ class BundleAdjuster:
             system_positions[:, :, np.newaxis], system_positions[:, np.newaxis, :]
         ]
         # Weighted control points on free points without active observations are
-        # known only by their measurements.
+        # known only by their measurements, where ``adjust`` places them; one
+        # elsewhere did not reach its measurement and stays undetermined.
         control_points = self._control_points(priors)
         if control_points is not None:
             indices = control_points.point_indices
+            measurements = control_points.measurements
+            offsets = apply(
+                measurements.whitening_matrices,
+                reconstruction.points[indices] - measurements.positions,
+            )
             is_measured_only = (
                 control_points.is_weighted
                 & layout.eliminated_points[indices]
                 & ~np.isin(indices, structure.points)
+                & np.less_equal(
+                    np.linalg.norm(offsets, axis=1), _PLACED_WHITENED_DISTANCE
+                )
             )
             point_covariances[indices[is_measured_only]] = (
                 control_points.measurements.covariances[is_measured_only] * factor

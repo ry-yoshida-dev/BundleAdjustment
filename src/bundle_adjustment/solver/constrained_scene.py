@@ -10,6 +10,7 @@ from ..control_points import ControlPoints
 from ..observations import Observations
 from ..parameter_mask import ParameterMask
 from ..reconstruction import Reconstruction
+from .bundle_state import BundleState
 
 
 @dataclass(frozen=True, eq=False)
@@ -18,9 +19,11 @@ class ConstrainedScene[S: SingleRotation]:
     The scene, mask, and observations that an adjustment uses after applying the control point roles.
 
     Fixed control points are moved to their measured positions and fixed.
-    Weighted control points on free points that no image observes are moved to
-    their measured positions too, the only information about them, and stay
-    free; no observation refines them. The observations of check points are
+    Weighted control points on free points without an observation that
+    projects validly, apart from those of check points, can be moved to their
+    measured positions too, the only information about them, and stay free;
+    observations that then project validly refine them. Placing them is what
+    an adjustment does; covariances linearize at the given positions. The observations of check points are
     excluded, so check points influence
     nothing: free and unobserved, they are not refined and do not fix the gauge,
     as fixing them would.
@@ -47,6 +50,7 @@ class ConstrainedScene[S: SingleRotation]:
         observations: Observations,
         mask: ParameterMask,
         control_points: ControlPoints | None,
+        is_placing_unobserved: bool = True,
     ) -> ConstrainedScene[S]:
         """
         Apply the roles of ``control_points``; ``None`` keeps everything.
@@ -61,6 +65,9 @@ class ConstrainedScene[S: SingleRotation]:
             Free parameters requested.
         control_points : ControlPoints or None
             Control points and their roles.
+        is_placing_unobserved : bool, default True
+            Whether to move weighted control points on free points without a
+            valid observation to their measured positions.
         """
         if control_points is None:
             return cls(
@@ -71,13 +78,24 @@ class ConstrainedScene[S: SingleRotation]:
         indices = control_points.point_indices
         is_fixed = control_points.is_fixed
         check_points = indices[control_points.is_excluded]
-        view_counts = np.bincount(
-            observations.point_indices, minlength=reconstruction.point_count
-        )
-        is_unobserved = np.equal(view_counts[indices], 0)
-        is_placed = is_fixed | (
-            control_points.is_weighted & is_unobserved & mask.points[indices]
-        )
+        is_excluded = np.isin(observations.point_indices, check_points)
+        is_placed = np.array(is_fixed)
+        if is_placing_unobserved:
+            centers = np.stack(
+                [extrinsic.camera_center for extrinsic in reconstruction.extrinsics]
+            )
+            _, is_valid = BundleState.from_reconstruction(
+                reconstruction, origin=np.mean(centers, axis=0)
+            ).project(observations)
+            view_counts = np.bincount(
+                observations.point_indices[is_valid & ~is_excluded],
+                minlength=reconstruction.point_count,
+            )
+            is_placed |= (
+                control_points.is_weighted
+                & np.equal(view_counts[indices], 0)
+                & mask.points[indices]
+            )
         points = np.array(reconstruction.points)
         points[indices[is_placed]] = control_points.measurements.positions[is_placed]
         free_points = np.array(mask.points)
@@ -96,5 +114,5 @@ class ConstrainedScene[S: SingleRotation]:
                 points=free_points,
                 intrinsic_ties=mask.intrinsic_ties,
             ),
-            is_excluded=np.isin(observations.point_indices, check_points),
+            is_excluded=is_excluded,
         )
