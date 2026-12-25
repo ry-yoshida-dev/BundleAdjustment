@@ -21,11 +21,11 @@ class CameraPriorTerms:
     """
     Camera center priors as the solver evaluates and linearizes them.
 
-    The residual of a prior is ``r = C + Rᵀ l − C̄`` with the lever arm l of its
-    sensor. Under the pose update ``R ← exp([δ]×) R``, ``Rᵀ l`` moves by
-    ``Rᵀ [l]× δ`` to first order, so its Jacobians are ``Rᵀ [l]×`` for the
-    rotation increment δ, the identity for the camera center C, and ``Rᵀ`` for
-    the lever arm l.
+    The residual of a prior is ``r = C + Rᵀ l + b − C̄`` with the lever arm l of
+    its sensor and the bias b of its flight. Under the pose update
+    ``R ← exp([δ]×) R``, ``Rᵀ l`` moves by ``Rᵀ [l]× δ`` to first order, so its
+    Jacobians are ``Rᵀ [l]×`` for the rotation increment δ, the identity for the
+    camera center C, ``Rᵀ`` for the lever arm l, and the identity for the bias b.
 
     Parameters
     ----------
@@ -33,6 +33,8 @@ class CameraPriorTerms:
         Image of each prior, with shape (K,).
     lever_arm_indices : IntegerArray
         Lever arm of each prior, with shape (K,).
+    bias_indices : IntegerArray
+        Bias of each prior, −1 for none, with shape (K,).
     positions : FloatArray
         Measured positions C̄ relative to the state's origin, with shape (K, 3).
     whitening : FloatArray
@@ -43,6 +45,7 @@ class CameraPriorTerms:
 
     image_indices: IntegerArray
     lever_arm_indices: IntegerArray
+    bias_indices: IntegerArray
     positions: FloatArray
     whitening: FloatArray
     loss: RobustLoss = field(default_factory=TrivialLoss)
@@ -67,12 +70,14 @@ class CameraPriorTerms:
             return cls(
                 image_indices=empty,
                 lever_arm_indices=empty,
+                bias_indices=empty,
                 positions=np.zeros((0, 3), dtype=np.float64),
                 whitening=np.zeros((0, 3, 3), dtype=np.float64),
             )
         return cls(
             image_indices=priors.image_indices,
             lever_arm_indices=priors.prior_lever_arm_indices,
+            bias_indices=priors.prior_bias_indices,
             positions=priors.measurements.positions
             - (np.zeros(3) if origin is None else origin),
             whitening=priors.measurements.whitening_matrices,
@@ -96,6 +101,8 @@ class CameraPriorTerms:
         measured = state.centers[images] + apply(
             transposed(state.rotations[images]), self._lever_arms(state)
         )
+        has_bias = np.flatnonzero(np.greater_equal(self.bias_indices, 0))
+        measured[has_bias] += state.biases[self.bias_indices[has_bias]]
         return ResidualEvaluation.create(
             measured - self.positions, self.whitening, self.loss
         )
@@ -148,19 +155,41 @@ class CameraPriorTerms:
         rows[:, :, :7] = (
             self.pose_jacobians(state) @ pose_generators[self.image_indices]
         )
-        blocks = layout.lever_arm_blocks[self.lever_arm_indices]
-        estimated = np.flatnonzero(np.greater_equal(blocks, 0))
+        lever_blocks = layout.lever_arm_blocks[self.lever_arm_indices]
+        lever_rows = np.flatnonzero(np.greater_equal(lever_blocks, 0))
+        self._scatter(
+            rows,
+            lever_rows,
+            lever_blocks[lever_rows],
+            self.lever_arm_jacobians(state)[lever_rows],
+        )
+        bias_rows = np.flatnonzero(np.greater_equal(self.bias_indices, 0))
+        self._scatter(
+            rows,
+            bias_rows,
+            layout.bias_blocks[self.bias_indices[bias_rows]],
+            np.broadcast_to(np.eye(3), (len(bias_rows), 3, 3)),
+        )
+        return rows.reshape(-1, rows.shape[2])
+
+    @staticmethod
+    def _scatter(
+        rows: FloatArray,
+        entries: IntegerArray,
+        blocks: IntegerArray,
+        jacobians: FloatArray,
+    ) -> None:
+        """Write the Jacobians of some priors into the columns of their auxiliary blocks."""
         columns = (
             7
-            + AUXILIARY_BLOCK_WIDTH * blocks[estimated][:, np.newaxis]
+            + AUXILIARY_BLOCK_WIDTH * blocks[:, np.newaxis]
             + np.arange(AUXILIARY_BLOCK_WIDTH)
         )
         rows[
-            estimated[:, np.newaxis, np.newaxis],
+            entries[:, np.newaxis, np.newaxis],
             np.arange(3)[:, np.newaxis],
             columns[:, np.newaxis, :],
-        ] = self.lever_arm_jacobians(state)[estimated]
-        return rows.reshape(-1, rows.shape[2])
+        ] = jacobians
 
     def linearize(
         self,
@@ -190,14 +219,24 @@ class CameraPriorTerms:
         ) * layout.pose_free[pose_images][:, np.newaxis, :]
         lever_blocks = layout.lever_arm_blocks[self.lever_arm_indices]
         lever_rows = np.flatnonzero(np.greater_equal(lever_blocks, 0))
+        bias_rows = np.flatnonzero(np.greater_equal(self.bias_indices, 0))
         return PriorRowEquations.create(
             residuals=correction.residuals,
             pose_rows=pose_rows,
             pose_blocks=blocks[pose_rows],
             pose_jacobians=pose_jacobians,
-            auxiliary_rows=lever_rows,
-            auxiliary_blocks=lever_blocks[lever_rows],
-            auxiliary_jacobians=corrected[lever_rows]
-            @ self.lever_arm_jacobians(state)[lever_rows],
+            auxiliary_rows=np.concatenate([lever_rows, bias_rows]),
+            auxiliary_blocks=np.concatenate(
+                [
+                    lever_blocks[lever_rows],
+                    layout.bias_blocks[self.bias_indices[bias_rows]],
+                ]
+            ),
+            auxiliary_jacobians=np.concatenate(
+                [
+                    corrected[lever_rows] @ self.lever_arm_jacobians(state)[lever_rows],
+                    corrected[bias_rows],
+                ]
+            ),
             auxiliary_offset=layout.auxiliary_offset,
         )

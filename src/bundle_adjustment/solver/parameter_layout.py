@@ -29,7 +29,7 @@ class ParameterLayout:
     image order, then intrinsic blocks grouped by width, narrowest first, so that
     blocks of one width share arrays without padding, then the auxiliary blocks of
     three parameters that no observation touches: the estimated lever arms of the
-    camera center priors. The fixed entries of a posed
+    camera center priors, then their biases. The fixed entries of a posed
     image's block are pinned: their Jacobian columns are zero and their diagonal
     one, so their step is exactly zero.
 
@@ -56,6 +56,8 @@ class ParameterLayout:
         System position of the first auxiliary block.
     lever_arm_blocks : IntegerArray
         Auxiliary block of each lever arm, −1 for fixed ones, with shape (L,).
+    bias_blocks : IntegerArray
+        Auxiliary block of each bias of the camera center priors, with shape (B,).
     system_size : int
         Size of the reduced camera system.
     """
@@ -68,11 +70,15 @@ class ParameterLayout:
     width_groups: tuple[tuple[int, ...], ...]
     auxiliary_offset: int
     lever_arm_blocks: IntegerArray
+    bias_blocks: IntegerArray
     system_size: int
 
     @classmethod
     def from_mask(
-        cls, mask: ParameterMask, is_lever_arm_free: BoolArray | None = None
+        cls,
+        mask: ParameterMask,
+        is_lever_arm_free: BoolArray | None = None,
+        bias_count: int = 0,
     ) -> ParameterLayout:
         """
         Create the layout of the free parameters of ``mask``.
@@ -84,6 +90,8 @@ class ParameterLayout:
         is_lever_arm_free : BoolArray or None, default None
             Whether each lever arm of the camera center priors is refined, with
             shape (L,); ``None`` for no lever arms.
+        bias_count : int, default 0
+            Number B of biases of the camera center priors, all refined.
         """
         pose_free = np.concatenate(
             [np.repeat(mask.rotations[:, np.newaxis], 3, axis=1), mask.centers],
@@ -115,8 +123,10 @@ class ParameterLayout:
         lever_arm_blocks = np.where(is_free, np.cumsum(is_free) - 1, -1).astype(
             np.int64
         )
+        lever_count = int(np.count_nonzero(is_free))
+        bias_blocks = np.arange(lever_count, lever_count + bias_count, dtype=np.int64)
         auxiliary_offset = offset
-        offset += AUXILIARY_BLOCK_WIDTH * int(np.count_nonzero(is_free))
+        offset += AUXILIARY_BLOCK_WIDTH * (lever_count + bias_count)
         return cls(
             pose_free=pose_free,
             intrinsic_parameterizations=parameterizations,
@@ -126,6 +136,7 @@ class ParameterLayout:
             width_groups=tuple(groups),
             auxiliary_offset=auxiliary_offset,
             lever_arm_blocks=lever_arm_blocks,
+            bias_blocks=bias_blocks,
             system_size=offset,
         )
 

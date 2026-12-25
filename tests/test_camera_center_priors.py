@@ -11,6 +11,8 @@ from bundle_adjustment import (
     BundleAdjuster,
     CameraCenterPriors,
     CauchyLoss,
+    ControlPointRole,
+    ControlPoints,
     LinearSolver,
     Observations,
     ParameterMask,
@@ -104,6 +106,8 @@ def _prior_problem(
     priors = CameraCenterPriors(
         image_indices=images,
         lever_arm_indices=np.array([0, 1, 0, 1, 1, 0]),
+        bias_indices=np.array([-1, 0, 0, 1, -1, 1]),
+        biases=np.array([[0.1, -0.1, 0.05], [-0.05, 0.2, 0.0]]),
         measurements=PositionMeasurements(
             positions=truth_antennas[images] + generator.normal(0.0, 0.3, (6, 3)),
             covariances=np.array(
@@ -356,6 +360,78 @@ class TestAdjustment:
         np.testing.assert_array_equal(covariance.lever_arms[:1], 0.0)
         assert np.all(np.linalg.eigvalsh(covariance.lever_arms[1:]) > 0.0)
 
+    @staticmethod
+    def _biased_priors(
+        scene: Scene, bias_indices: IntegerArray, bias: FloatArray
+    ) -> CameraCenterPriors:
+        """Return exact priors shifted by ``bias`` where the flight index is not −1."""
+        antennas = antenna_positions(scene.truth, LEVER_ARM)
+        shifted = antennas + np.greater_equal(bias_indices, 0)[:, np.newaxis] * bias
+        return CameraCenterPriors(
+            image_indices=np.arange(scene.truth.image_count),
+            measurements=PositionMeasurements.isotropic(shifted, 0.01),
+            lever_arms=LEVER_ARM,
+            bias_indices=bias_indices,
+        )
+
+    def test_flight_bias_is_recovered_against_an_unbiased_flight(self) -> None:
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        bias = np.array([0.3, -0.2, 0.1])
+        flights = np.where(np.arange(8) < 4, -1, 0)
+        result = BundleAdjuster().adjust(
+            _moved_start(scene),
+            scene.observations,
+            _free_mask(scene),
+            Priors(camera_centers=self._biased_priors(scene, flights, bias)),
+        )
+        np.testing.assert_array_equal(result.is_bias_determined, [True])
+        assert result.biases is not None
+        np.testing.assert_allclose(result.biases, bias[np.newaxis], atol=1e-6)
+        np.testing.assert_allclose(
+            camera_centers(result.reconstruction),
+            camera_centers(scene.truth),
+            atol=1e-6,
+        )
+
+    def test_bias_of_every_prior_is_undetermined_without_control_points(
+        self,
+    ) -> None:
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        priors = self._biased_priors(
+            scene, np.zeros(8, dtype=np.int64), np.array([0.3, -0.2, 0.1])
+        )
+        adjuster = BundleAdjuster()
+        mask = _free_mask(scene)
+        result = adjuster.adjust(
+            scene.truth, scene.observations, mask, Priors(camera_centers=priors)
+        )
+        assert result.gauge_dimension == 3
+        np.testing.assert_array_equal(result.is_bias_determined, [False])
+        control_points = ControlPoints(
+            point_indices=np.array([0, 7, 13]),
+            measurements=PositionMeasurements.isotropic(
+                scene.truth.points[[0, 7, 13]], 0.01
+            ),
+            roles=[ControlPointRole.CONTROL] * 3,
+        )
+        controlled = adjuster.adjust(
+            scene.truth,
+            scene.observations,
+            mask,
+            Priors(camera_centers=priors, control_points=control_points),
+        )
+        assert controlled.gauge_dimension == 0
+        np.testing.assert_array_equal(controlled.is_bias_determined, [True])
+        assert controlled.biases is not None
+        np.testing.assert_allclose(controlled.biases, [[0.3, -0.2, 0.1]], atol=1e-6)
+        covariance = adjuster.covariances(
+            controlled.reconstruction,
+            scene.observations,
+            mask,
+            priors=controlled.priors,
+        )
+        assert np.all(np.linalg.eigvalsh(covariance.biases) > 0.0)
+
     def test_residuals_are_metric_and_whitened(self, scene: Scene) -> None:
         """Reported residuals are ``C + Rᵀ l − C̄`` and their whitening by the covariance."""
         generator = np.random.default_rng(5)
@@ -582,6 +658,25 @@ class TestValidation:
                 measurements=measurements,
                 lever_arms=np.zeros((2, 3)),
                 lever_arm_indices=np.array([0, 2]),
+            )
+        with pytest.raises(ValueError, match="every flight"):
+            _ = CameraCenterPriors(
+                image_indices=np.array([0, 1]),
+                measurements=measurements,
+                bias_indices=np.array([0, 2]),
+            )
+        with pytest.raises(ValueError, match="biases"):
+            _ = CameraCenterPriors(
+                image_indices=np.array([0, 1]),
+                measurements=measurements,
+                bias_indices=np.array([0, 0]),
+                biases=np.zeros((2, 3)),
+            )
+        with pytest.raises(ValueError, match="bias indices"):
+            _ = CameraCenterPriors(
+                image_indices=np.array([0, 1]),
+                measurements=measurements,
+                bias_indices=np.array([0, -2]),
             )
         with pytest.raises(ValueError, match="must have a prior"):
             _ = CameraCenterPriors(

@@ -331,6 +331,7 @@ class BundleAdjuster:
             is_lever_arm_determined=self._is_auxiliary_determined(
                 gauge, layout.lever_arm_blocks
             ),
+            is_bias_determined=self._is_auxiliary_determined(gauge, layout.bias_blocks),
             camera_center_residuals=(
                 None
                 if camera_center_priors is None
@@ -508,6 +509,7 @@ class BundleAdjuster:
                     camera, layout, layout.lever_arm_blocks
                 )
             ),
+            biases=self._auxiliary_covariances(camera, layout, layout.bias_blocks),
             variance_factor=factor,
             gauge_dimension=estimation.gauge_dimension,
         )
@@ -529,7 +531,11 @@ class BundleAdjuster:
         return ProblemContext(
             observations=observations,
             whitening=observations.whitening_matrices,
-            layout=ParameterLayout.from_mask(mask, is_lever_arm_free),
+            layout=ParameterLayout.from_mask(
+                mask,
+                is_lever_arm_free,
+                0 if camera_center_priors is None else camera_center_priors.bias_count,
+            ),
             loss=self.loss,
             derivative_method=self.derivative_method,
             relative_step=self.relative_step,
@@ -551,17 +557,24 @@ class BundleAdjuster:
         return BundleState.from_reconstruction(
             reconstruction,
             None if camera_center_priors is None else camera_center_priors.lever_arms,
+            None
+            if camera_center_priors is None
+            else camera_center_priors.flight_biases,
             origin,
         )
 
     @staticmethod
     def _refined_priors(priors: Priors | None, state: BundleState) -> Priors | None:
-        """Return ``priors`` with the lever arms where the adjustment ended."""
+        """Return ``priors`` with the lever arms and biases where the adjustment ended."""
         if priors is None or priors.camera_centers is None:
             return priors
         return replace(
             priors,
-            camera_centers=replace(priors.camera_centers, lever_arms=state.lever_arms),
+            camera_centers=replace(
+                priors.camera_centers,
+                lever_arms=state.lever_arms,
+                biases=None if priors.camera_centers.biases is None else state.biases,
+            ),
         )
 
     @staticmethod
@@ -652,7 +665,7 @@ class BundleAdjuster:
         key_of_point[check_points] = np.arange(count)
         keys = key_of_point[subset.point_indices]
         origin = self._world_origin(reconstruction, None)
-        state = BundleState.from_reconstruction(reconstruction, None, origin)
+        state = BundleState.from_reconstruction(reconstruction, origin=origin)
         rays = RayTriangulation.unproject(state, subset.image_indices, subset.pixels)
         seeds, is_seeded = rays.midpoints(keys, count)
         points = np.array(reconstruction.points)

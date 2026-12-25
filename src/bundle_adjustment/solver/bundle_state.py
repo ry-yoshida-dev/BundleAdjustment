@@ -43,6 +43,8 @@ class BundleState:
     lever_arms : FloatArray
         Lever arms of the camera center priors in the camera frame, with shape
         (L, 3).
+    biases : FloatArray
+        Biases of the camera center priors in the world, with shape (B, 3).
     origin : FloatArray
         World position that centers and points are relative to, with shape (3,).
     """
@@ -53,6 +55,7 @@ class BundleState:
     intrinsic_indices: IntegerArray
     points: FloatArray
     lever_arms: FloatArray
+    biases: FloatArray
     origin: FloatArray
 
     @classmethod
@@ -60,6 +63,7 @@ class BundleState:
         cls,
         reconstruction: Reconstruction[S],
         lever_arms: FloatArray | None = None,
+        biases: FloatArray | None = None,
         origin: FloatArray | None = None,
     ) -> BundleState:
         """
@@ -72,6 +76,9 @@ class BundleState:
         lever_arms : FloatArray or None, default None
             Lever arms of the camera center priors, with shape (L, 3); ``None``
             for none, as without priors.
+        biases : FloatArray or None, default None
+            Biases of the camera center priors, with shape (B, 3); ``None`` for
+            none.
         origin : FloatArray or None, default None
             World position to make centers and points relative to, with shape
             (3,); ``None`` for the world origin.
@@ -98,6 +105,11 @@ class BundleState:
                 np.zeros((0, 3), dtype=np.float64)
                 if lever_arms is None
                 else np.array(lever_arms, dtype=np.float64)
+            ),
+            biases=(
+                np.zeros((0, 3), dtype=np.float64)
+                if biases is None
+                else np.array(biases, dtype=np.float64)
             ),
             origin=offset,
         )
@@ -235,15 +247,18 @@ class BundleState:
             points=self.points + point_step,
             lever_arms=self.lever_arms
             + layout.auxiliary_steps(camera_step, layout.lever_arm_blocks),
+            biases=self.biases
+            + layout.auxiliary_steps(camera_step, layout.bias_blocks),
             origin=self.origin,
         )
 
     def parameter_norm(self) -> float:
-        """Return the norm of camera centers, camera model parameters, points, and lever arms together."""
+        """Return the norm of camera centers, camera model parameters, points, lever arms, and biases together."""
         norms = [
             np.linalg.norm(self.centers),
             np.linalg.norm(self.points),
             np.linalg.norm(self.lever_arms),
+            np.linalg.norm(self.biases),
         ]
         norms.extend(np.linalg.norm(model.parameters) for model in self.camera_models)
         return float(np.linalg.norm(np.array(norms, dtype=np.float64)))

@@ -21,9 +21,9 @@ class CameraCenterPriors:
     """
     Measured positions of camera centers, such as GNSS fixes of the images.
 
-    Each prior adds the residual ``r = C + Rᵀ l − C̄`` of its image, with the camera
-    center C, the world-to-camera rotation R, the lever arm l of its sensor, and
-    the measured position C̄, whitened by its covariance Σ as ``L r`` with
+    Each prior adds the residual ``r = C + Rᵀ l + b − C̄`` of its image, with the
+    camera center C, the world-to-camera rotation R, the lever arm l of its
+    sensor, the bias b of its flight, and the measured position C̄, whitened by its covariance Σ as ``L r`` with
     ``LᵀL = Σ⁻¹``: the square-root information of a Ceres ``NormalPrior``, and the
     position prior of COLMAP's pose-prior bundle adjustment. The adjustment
     minimizes ``0.5 · ρ(rᵀ Σ⁻¹ r)`` for each prior together with the reprojection
@@ -38,6 +38,13 @@ class CameraCenterPriors:
     priors; it is then determined only if their images have different
     orientations, such as flight lines in opposite directions, or control points
     fix the scene, which ``AdjustmentResult.is_lever_arm_determined`` reports.
+
+    A bias b is an unknown world shift shared by the priors of one flight or
+    session, such as the datum offset of a GNSS base station or of a network
+    RTK session; priors without a flight have none. A bias is determined only
+    relative to something it does not shift, such as control points or priors
+    of another flight without a bias; ``AdjustmentResult.is_bias_determined``
+    reports it.
 
     Parameters
     ----------
@@ -54,6 +61,12 @@ class CameraCenterPriors:
     is_lever_arm_estimated : array_like, default False
         Whether to refine each lever arm, with shape (L,), or one value for all.
         An estimated lever arm needs at least one prior.
+    bias_indices : array_like or None, default None
+        Flight of each prior, whose bias it shares, with shape (K,), −1 for
+        priors without a bias; ``None`` for no biases. Every flight from 0 to
+        the largest index needs a prior.
+    biases : array_like or None, default None
+        Starting biases of the flights, with shape (B, 3); ``None`` for zeros.
     loss : RobustLoss, default TrivialLoss()
         Robust loss ρ of each prior's squared whitened residual, which bounds the
         influence of wrong fixes, such as GNSS multipath. A scale near
@@ -65,7 +78,8 @@ class CameraCenterPriors:
     ValueError
         If the indices do not match the measurements, an index is negative, not
         an integer, or names no lever arm, a lever arm is not three finite
-        values, or an estimated lever arm has no prior.
+        values, an estimated lever arm or a flight has no prior, or the biases
+        do not match the flights.
     """
 
     image_indices: IntegerArray
@@ -73,6 +87,8 @@ class CameraCenterPriors:
     lever_arms: FloatArray = field(default_factory=_zero_lever_arms)
     lever_arm_indices: IntegerArray | None = None
     is_lever_arm_estimated: bool | BoolArray = False
+    bias_indices: IntegerArray | None = None
+    biases: FloatArray | None = None
     loss: RobustLoss = field(default_factory=TrivialLoss)
 
     def __post_init__(self) -> None:
@@ -116,8 +132,31 @@ class CameraCenterPriors:
             raise ValueError(
                 "Invalid lever arms: an estimated lever arm must have a prior."
             )
+        bias_indices: IntegerArray = np.full(count, -1, dtype=np.int64)
+        if self.bias_indices is not None:
+            # Shifted by one, −1 for priors without a bias is the smallest index.
+            shifted = Reconstruction.index_vector(
+                np.asarray(self.bias_indices) + 1, count, "bias indices plus one"
+            )
+            bias_indices = shifted - 1
+        bias_count = int(np.max(bias_indices, initial=-1)) + 1
+        is_flight_used = np.bincount(bias_indices + 1, minlength=bias_count + 1)[1:] > 0
+        if not np.all(is_flight_used):
+            raise ValueError("Invalid bias indices: every flight must have a prior.")
+        biases = (
+            np.zeros((bias_count, 3), dtype=np.float64)
+            if self.biases is None
+            else np.array(self.biases, dtype=np.float64, copy=True)
+        )
+        if biases.shape != (bias_count, 3) or not np.all(np.isfinite(biases)):
+            raise ValueError(
+                f"Invalid biases: must be finite with shape ({bias_count}, 3), "
+                + f"got shape {biases.shape}."
+            )
         for name, array in (
             ("image_indices", image_indices),
+            ("bias_indices", bias_indices),
+            ("biases", biases),
             ("lever_arms", lever_arms),
             ("lever_arm_indices", lever_arm_indices),
             ("is_lever_arm_estimated", is_estimated),
@@ -134,6 +173,25 @@ class CameraCenterPriors:
     def lever_arm_count(self) -> int:
         """Return the number of lever arms L."""
         return len(self.lever_arms)
+
+    @property
+    def bias_count(self) -> int:
+        """Return the number of flights with a bias B."""
+        return 0 if self.biases is None else len(self.biases)
+
+    @property
+    def prior_bias_indices(self) -> IntegerArray:
+        """Return the flight of each prior, −1 for none, with shape (K,)."""
+        if self.bias_indices is None:
+            return np.full(self.count, -1, dtype=np.int64)
+        return self.bias_indices
+
+    @property
+    def flight_biases(self) -> FloatArray:
+        """Return the bias of each flight, with shape (B, 3)."""
+        if self.biases is None:
+            return np.zeros((0, 3), dtype=np.float64)
+        return self.biases
 
     @property
     def is_each_lever_arm_estimated(self) -> BoolArray:

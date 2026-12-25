@@ -37,6 +37,8 @@ class ReconstructionCovariance:
     lever_arms : FloatArray or None
         Covariance of each lever arm of the camera center priors, with shape
         (L, 3, 3), zero for fixed ones; ``None`` without camera center priors.
+    biases : FloatArray
+        Covariance of each bias of the camera center priors, (B, 3, 3).
     variance_factor : float
         Factor the covariances were scaled by: 1, or the a posteriori variance
         factor when requested.
@@ -52,5 +54,6 @@ class ReconstructionCovariance:
     points: FloatArray
     camera_parameters: FloatArray
     lever_arms: FloatArray | None
+    biases: FloatArray
     variance_factor: float
     gauge_dimension: int

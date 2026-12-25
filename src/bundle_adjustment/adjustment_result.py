@@ -44,7 +44,8 @@ class AdjustmentResult[S: SingleRotation]:
         with check points triangulated, with shape (O, 2), NaN where the
         projection is invalid.
     priors : Priors or None
-        The priors of the adjustment with the estimated lever arms refined; pass
+        The priors of the adjustment with the estimated lever arms and the
+        biases refined; pass
         them to ``BundleAdjuster.covariances`` so that it linearizes where the
         adjustment ended. ``None`` without priors.
     is_lever_arm_determined : BoolArray
@@ -54,8 +55,12 @@ class AdjustmentResult[S: SingleRotation]:
         scene, such as the forward lever arm and the scale when all optical
         axes meet, or the whole lever arm and the translation when all images
         share one orientation, is not, and adds to ``gauge_dimension``.
+    is_bias_determined : BoolArray
+        Whether each bias of the camera center priors is determined, with shape
+        (B,); a bias of every prior without control points shifts the scene
+        with it and is not.
     camera_center_residuals : PriorResiduals or None
-        Residuals ``C + Rᵀ l − C̄`` of the camera center priors in the refined
+        Residuals ``C + Rᵀ l + b − C̄`` of the camera center priors in the refined
         scene; ``None`` without them.
     control_point_residuals : PriorResiduals or None
         Residuals ``X − X̄`` of all control points in their order: weighted ones
@@ -84,6 +89,7 @@ class AdjustmentResult[S: SingleRotation]:
     residuals: FloatArray
     priors: Priors | None
     is_lever_arm_determined: BoolArray
+    is_bias_determined: BoolArray
     camera_center_residuals: PriorResiduals | None
     control_point_residuals: PriorResiduals | None
     gauge_dimension: int
@@ -94,3 +100,10 @@ class AdjustmentResult[S: SingleRotation]:
         if self.priors is None or self.priors.camera_centers is None:
             return None
         return self.priors.camera_centers.lever_arms
+
+    @property
+    def biases(self) -> FloatArray | None:
+        """Return the refined biases of the camera center priors, (B, 3); ``None`` without them."""
+        if self.priors is None or self.priors.camera_centers is None:
+            return None
+        return self.priors.camera_centers.biases
