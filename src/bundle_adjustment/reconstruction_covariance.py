@@ -41,16 +41,17 @@ class ReconstructionCovariance:
     lever_arms : FloatArray or None
         Covariance of each lever arm of the camera center priors, with shape
         (L, 3, 3), zero for fixed ones; ``None`` without camera center priors.
-    biases : FloatArray
-        Covariance of each bias of the camera center priors, (B, 3, 3).
+    biases : FloatArray or None
+        Covariance of each bias of the camera center priors, (B, 3, 3);
+        ``None`` without camera center priors.
     lever_arm_poses : FloatArray or None
         Cross-covariance of each lever arm with the (δ, C) of each image, with
         shape (L, N, 3, 6), zero for fixed lever arms and poses; ``None``
         without camera center priors. With ``poses`` and ``lever_arms`` it
         propagates the antenna position ``C + Rᵀ l`` of any image.
-    bias_poses : FloatArray
+    bias_poses : FloatArray or None
         Cross-covariance of each bias with the (δ, C) of each image, with shape
-        (B, N, 3, 6).
+        (B, N, 3, 6); ``None`` without camera center priors.
     variance_factor : float
         Factor the covariances were scaled by: 1, or the a posteriori variance
         factor when requested.
@@ -66,8 +67,8 @@ class ReconstructionCovariance:
     points: FloatArray
     camera_parameters: FloatArray
     lever_arms: FloatArray | None
-    biases: FloatArray
+    biases: FloatArray | None
     lever_arm_poses: FloatArray | None
-    bias_poses: FloatArray
+    bias_poses: FloatArray | None
     variance_factor: float
     gauge_dimension: int

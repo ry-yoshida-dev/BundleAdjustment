@@ -147,7 +147,7 @@ def dense_problem[S: SingleRotation](
     state = BundleState.from_reconstruction(
         reconstruction,
         None if camera_center_priors is None else camera_center_priors.lever_arms,
-        None if camera_center_priors is None else camera_center_priors.flight_biases,
+        None if camera_center_priors is None else camera_center_priors.biases,
     )
     rows = np.arange(observations.count)
     start = context.evaluate(state, rows)

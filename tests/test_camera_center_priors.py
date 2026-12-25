@@ -430,6 +430,7 @@ class TestAdjustment:
             mask,
             priors=controlled.priors,
         )
+        assert covariance.biases is not None
         assert np.all(np.linalg.eigvalsh(covariance.biases) > 0.0)
 
     def test_residuals_are_metric_and_whitened(self, scene: Scene) -> None:
@@ -539,7 +540,18 @@ class TestAdjustment:
     def test_without_priors_nothing_is_reported(self, scene: Scene) -> None:
         result = BundleAdjuster().adjust(scene.truth, scene.observations, scene.mask)
         assert result.lever_arms is None
+        assert result.biases is None
         assert result.camera_center_residuals is None
+        covariance = BundleAdjuster().covariances(
+            scene.truth, scene.observations, scene.mask
+        )
+        assert covariance.lever_arms is None and covariance.lever_arm_poses is None
+        assert covariance.biases is None and covariance.bias_poses is None
+
+    def test_biases_default_to_empty(self, scene: Scene) -> None:
+        priors = _priors(scene.truth)
+        assert priors.bias_count == 0
+        assert priors.biases.shape == (0, 3)
 
 
 class TestDegenerateInputs:

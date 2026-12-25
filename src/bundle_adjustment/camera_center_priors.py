@@ -16,6 +16,10 @@ def _zero_lever_arms() -> FloatArray:
     return np.zeros((1, 3), dtype=np.float64)
 
 
+def _no_biases() -> FloatArray:
+    return np.zeros((0, 3), dtype=np.float64)
+
+
 @dataclass(frozen=True)
 class CameraCenterPriors:
     """
@@ -65,8 +69,9 @@ class CameraCenterPriors:
         Flight of each prior, whose bias it shares, with shape (K,), −1 for
         priors without a bias; ``None`` for no biases. Every flight from 0 to
         the largest index needs a prior.
-    biases : array_like or None, default None
-        Starting biases of the flights, with shape (B, 3); ``None`` for zeros.
+    biases : array_like, default empty
+        Starting biases of the flights, with shape (B, 3); empty, with shape
+        (0, 3), for zeros.
     loss : RobustLoss, default TrivialLoss()
         Robust loss ρ of each prior's squared whitened residual, which bounds the
         influence of wrong fixes, such as GNSS multipath. A scale near
@@ -88,7 +93,7 @@ class CameraCenterPriors:
     lever_arm_indices: IntegerArray | None = None
     is_lever_arm_estimated: bool | BoolArray = False
     bias_indices: IntegerArray | None = None
-    biases: FloatArray | None = None
+    biases: FloatArray = field(default_factory=_no_biases)
     loss: RobustLoss = field(default_factory=TrivialLoss)
 
     def __post_init__(self) -> None:
@@ -143,11 +148,9 @@ class CameraCenterPriors:
         is_flight_used = np.bincount(bias_indices + 1, minlength=bias_count + 1)[1:] > 0
         if not np.all(is_flight_used):
             raise ValueError("Invalid bias indices: every flight must have a prior.")
-        biases = (
-            np.zeros((bias_count, 3), dtype=np.float64)
-            if self.biases is None
-            else np.array(self.biases, dtype=np.float64, copy=True)
-        )
+        biases = np.array(self.biases, dtype=np.float64, copy=True)
+        if biases.shape == (0, 3):
+            biases = np.zeros((bias_count, 3), dtype=np.float64)
         if biases.shape != (bias_count, 3) or not np.all(np.isfinite(biases)):
             raise ValueError(
                 f"Invalid biases: must be finite with shape ({bias_count}, 3), "
@@ -177,7 +180,7 @@ class CameraCenterPriors:
     @property
     def bias_count(self) -> int:
         """Return the number of flights with a bias B."""
-        return 0 if self.biases is None else len(self.biases)
+        return len(self.biases)
 
     @property
     def prior_bias_indices(self) -> IntegerArray:
@@ -185,13 +188,6 @@ class CameraCenterPriors:
         if self.bias_indices is None:
             return np.full(self.count, -1, dtype=np.int64)
         return self.bias_indices
-
-    @property
-    def flight_biases(self) -> FloatArray:
-        """Return the bias of each flight, with shape (B, 3)."""
-        if self.biases is None:
-            return np.zeros((0, 3), dtype=np.float64)
-        return self.biases
 
     @property
     def is_each_lever_arm_estimated(self) -> BoolArray:

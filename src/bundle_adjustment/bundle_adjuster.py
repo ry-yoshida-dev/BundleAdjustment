@@ -638,7 +638,11 @@ class BundleAdjuster:
                     camera, layout, layout.lever_arm_blocks
                 )
             ),
-            biases=self._auxiliary_covariances(camera, layout, layout.bias_blocks),
+            biases=(
+                None
+                if priors is None or priors.camera_centers is None
+                else self._auxiliary_covariances(camera, layout, layout.bias_blocks)
+            ),
             lever_arm_poses=(
                 None
                 if priors is None or priors.camera_centers is None
@@ -646,8 +650,12 @@ class BundleAdjuster:
                     camera, layout, layout.lever_arm_blocks, reconstruction.image_count
                 )
             ),
-            bias_poses=self._auxiliary_pose_covariances(
-                camera, layout, layout.bias_blocks, reconstruction.image_count
+            bias_poses=(
+                None
+                if priors is None or priors.camera_centers is None
+                else self._auxiliary_pose_covariances(
+                    camera, layout, layout.bias_blocks, reconstruction.image_count
+                )
             ),
             variance_factor=factor,
             gauge_dimension=estimation.gauge_dimension,
@@ -702,9 +710,7 @@ class BundleAdjuster:
         return BundleState.from_reconstruction(
             reconstruction,
             None if camera_center_priors is None else camera_center_priors.lever_arms,
-            None
-            if camera_center_priors is None
-            else camera_center_priors.flight_biases,
+            None if camera_center_priors is None else camera_center_priors.biases,
             origin,
         )
 
@@ -718,7 +724,7 @@ class BundleAdjuster:
             camera_centers=replace(
                 priors.camera_centers,
                 lever_arms=state.lever_arms,
-                biases=None if priors.camera_centers.biases is None else state.biases,
+                biases=state.biases,
             ),
         )
 
