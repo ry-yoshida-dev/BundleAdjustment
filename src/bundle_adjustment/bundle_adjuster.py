@@ -304,6 +304,13 @@ class BundleAdjuster:
         is_camera_center_prior_given = (
             priors is not None and priors.camera_centers is not None
         )
+        gauge = GaugeFreedom.create(
+            state,
+            layout,
+            problem.structure.points,
+            context.camera_priors,
+            context.point_priors,
+        )
         return AdjustmentResult(
             reconstruction=refined,
             initial_cost=initial_cost,
@@ -329,6 +336,7 @@ class BundleAdjuster:
                     refined, control_points, is_check_point_determined
                 )
             ),
+            gauge_dimension=gauge.dimension,
         )
 
     def covariances[S: SingleRotation](
@@ -476,6 +484,7 @@ class BundleAdjuster:
                 ]
             ),
             variance_factor=factor,
+            gauge_dimension=estimation.gauge_dimension,
         )
 
     def _context(

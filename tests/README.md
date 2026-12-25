@@ -15,6 +15,7 @@ Pytest suite for the `bundle_adjustment` package. Scenes have pinhole and radial
 | [test_schur_solvers.py](test_schur_solvers.py) | Dense and iterative solutions of the reduced system |
 | [test_covariances.py](test_covariances.py) | Covariances against the dense inverse and pseudo-inverse and Monte Carlo, gauge, fixed entries, variance factor, undetermined parameters, and priors |
 | [test_control_points.py](test_control_points.py) | Control points: gradients, elimination, and linear model against dense references, gauge from control points, fixed and check points, robust losses, solver agreement, covariances, variance factor, and validation |
+| [test_gauge_freedom.py](test_gauge_freedom.py) | Gauge freedom left by fixed parameters, camera center priors, and control points of each role, including points on one line |
 | [test_camera_center_priors.py](test_camera_center_priors.py) | Camera center priors: gradients and Jacobians against finite differences, reduced system and linear model against dense references, recovery without a gauge, lever arms, robust losses, solver agreement, residuals, and validation |
 | [test_parameter_layout.py](test_parameter_layout.py) | Pose and intrinsic blocks, pinned entries, and the order of free parameters |
 | [test_keyed_sums.py](test_keyed_sums.py) | Precomputed sums by key and chunked sums of pair products |

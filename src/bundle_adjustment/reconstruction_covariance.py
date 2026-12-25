@@ -39,6 +39,10 @@ class ReconstructionCovariance:
     variance_factor : float
         Factor the covariances were scaled by: 1, or the a posteriori variance
         factor when requested.
+    gauge_dimension : int
+        Number of similarity degrees of freedom that neither the fixed
+        parameters nor the priors determine; the covariances are those of the
+        minimum-norm solution when it is positive.
     """
 
     poses: FloatArray
@@ -48,3 +52,4 @@ class ReconstructionCovariance:
     camera_parameters: FloatArray
     lever_arm: FloatArray | None
     variance_factor: float
+    gauge_dimension: int

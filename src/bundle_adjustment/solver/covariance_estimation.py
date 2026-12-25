@@ -45,12 +45,15 @@ class CovarianceEstimation:
         Dimension of the null space of the normal matrix of the free camera
         parameters and the eliminated points: the gauge freedom and the
         undetermined point directions.
+    gauge_dimension : int
+        Dimension of the gauge freedom among them.
     """
 
     camera: FloatArray
     points: FloatArray
     is_determined: BoolArray
     rank_deficiency: int
+    gauge_dimension: int
 
     @classmethod
     def compute(
@@ -99,6 +102,7 @@ class CovarianceEstimation:
             points=points,
             is_determined=is_determined,
             rank_deficiency=gauge.dimension + int(np.count_nonzero(is_null)),
+            gauge_dimension=gauge.dimension,
         )
 
     @staticmethod

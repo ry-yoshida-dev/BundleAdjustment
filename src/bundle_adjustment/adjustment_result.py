@@ -53,6 +53,14 @@ class AdjustmentResult[S: SingleRotation]:
         as adjusted, fixed ones zero, and check points as triangulated from the
         refined cameras, NaN for those seen validly by fewer than two images;
         ``None`` without control points.
+    gauge_dimension : int
+        Number of similarity degrees of freedom of the scene that neither the
+        fixed parameters nor the priors determine, at the refined scene: 0 when
+        the solution is unique, 7 without any, 4 with a single camera center or
+        control point, and 1 with points that all lie on one line, which leave
+        the rotation about it free. A positive value with priors means they are
+        too few for the world frame, and the refined scene is one of a family of
+        equally good solutions.
     """
 
     reconstruction: Reconstruction[S]
@@ -66,3 +74,4 @@ class AdjustmentResult[S: SingleRotation]:
     lever_arm: FloatArray | None
     camera_center_residuals: PriorResiduals | None
     control_point_residuals: PriorResiduals | None
+    gauge_dimension: int

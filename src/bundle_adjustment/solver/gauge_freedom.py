@@ -97,10 +97,11 @@ class GaugeFreedom:
             rank = int(np.count_nonzero(values > _RANK_TOLERANCE * largest))
             null_space = vectors[rank:].T
         null_space = null_space / norms[:, np.newaxis]
-        camera_basis = np.zeros((layout.system_size, null_space.shape[1]))
+        dimension = last_axis_length(null_space)
+        camera_basis = np.zeros((layout.system_size, dimension))
         pose_basis = (pose_generators @ null_space) * layout.pose_free[:, :, np.newaxis]
         camera_basis[: layout.pose_size] = pose_basis[layout.posed_images].reshape(
-            layout.pose_size, -1
+            layout.pose_size, dimension
         )
         return cls(
             camera_basis=camera_basis,
