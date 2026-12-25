@@ -7,6 +7,7 @@ from .gauge_freedom import GaugeFreedom
 from .intrinsic_parameterization import IntrinsicParameterization
 from .linearization import Linearization
 from .normal_equations import NormalEquations
+from .orientation_prior_terms import OrientationPriorTerms
 from .parameter_layout import (
     AUXILIARY_BLOCK_WIDTH,
     POSE_PARAMETER_COUNT,
@@ -37,6 +38,7 @@ __all__ = [
     "Linearization",
     "NormalEquations",
     "ParameterLayout",
+    "OrientationPriorTerms",
     "PointElimination",
     "PointPriorEquations",
     "PointPriorTerms",

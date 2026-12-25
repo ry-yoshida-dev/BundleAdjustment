@@ -62,6 +62,9 @@ class AdjustmentResult[S: SingleRotation]:
     camera_center_residuals : PriorResiduals or None
         Residuals ``C + Rᵀ l + b − C̄`` of the camera center priors in the refined
         scene; ``None`` without them.
+    camera_orientation_residuals : PriorResiduals or None
+        Rotation errors of the camera orientation priors in the refined scene,
+        in radians in each prior's frame; ``None`` without them.
     control_point_residuals : PriorResiduals or None
         Residuals ``X − X̄`` of all control points in their order: weighted ones
         as adjusted, fixed ones zero, and check points as triangulated from the
@@ -91,6 +94,7 @@ class AdjustmentResult[S: SingleRotation]:
     is_lever_arm_determined: BoolArray
     is_bias_determined: BoolArray
     camera_center_residuals: PriorResiduals | None
+    camera_orientation_residuals: PriorResiduals | None
     control_point_residuals: PriorResiduals | None
     gauge_dimension: int
 

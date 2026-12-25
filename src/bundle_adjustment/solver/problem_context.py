@@ -10,6 +10,7 @@ from ..robust_loss import RobustLoss
 from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
 from .observation_evaluation import ObservationEvaluation
+from .orientation_prior_terms import OrientationPriorTerms
 from .parameter_layout import ParameterLayout
 from .point_prior_terms import PointPriorTerms
 from .prior_evaluation import PriorEvaluation
@@ -43,6 +44,8 @@ class ProblemContext:
         Camera center priors, possibly none.
     point_priors : PointPriorTerms
         Weighted control points, possibly none.
+    orientation_priors : OrientationPriorTerms
+        Camera orientation priors, possibly none.
     """
 
     observations: Observations
@@ -55,6 +58,7 @@ class ProblemContext:
     is_reduced_system_formed: bool
     camera_priors: CameraPriorTerms
     point_priors: PointPriorTerms
+    orientation_priors: OrientationPriorTerms
 
     def evaluate(
         self,
@@ -89,4 +93,5 @@ class ProblemContext:
         return PriorEvaluation(
             camera_centers=self.camera_priors.evaluate(state),
             points=self.point_priors.evaluate(state),
+            orientations=self.orientation_priors.evaluate(state),
         )

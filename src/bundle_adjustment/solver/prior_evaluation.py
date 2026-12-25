@@ -16,11 +16,16 @@ class PriorEvaluation:
         Evaluation of the camera center priors.
     points : ResidualEvaluation
         Evaluation of the weighted control points.
+    orientations : ResidualEvaluation
+        Evaluation of the camera orientation priors.
     """
 
     camera_centers: ResidualEvaluation
     points: ResidualEvaluation
+    orientations: ResidualEvaluation
 
     def cost(self) -> float:
         """Return the robust cost ``0.5 · Σ ρ(s)`` of all priors."""
-        return self.camera_centers.cost() + self.points.cost()
+        return (
+            self.camera_centers.cost() + self.points.cost() + self.orientations.cost()
+        )

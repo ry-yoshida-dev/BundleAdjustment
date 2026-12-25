@@ -111,6 +111,9 @@ class ActiveProblem:
             context.camera_priors.linearize(
                 state, prior_evaluation.camera_centers, context.layout
             ),
+            context.orientation_priors.linearize(
+                state, prior_evaluation.orientations, context.layout
+            ),
         )
         point_priors = context.point_priors.linearize(
             prior_evaluation.points, structure

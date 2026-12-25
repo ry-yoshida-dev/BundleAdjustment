@@ -1,6 +1,7 @@
 from .adjustment_result import AdjustmentResult
 from .bundle_adjuster import BundleAdjuster
 from .camera_center_priors import CameraCenterPriors
+from .camera_orientation_priors import CameraOrientationPriors
 from .check_point_parameters import CheckPointParameters
 from .control_point_role import ControlPointRole
 from .control_points import ControlPoints
@@ -9,6 +10,7 @@ from .intrinsic_tie import IntrinsicTie
 from .invalid_observation_policy import InvalidObservationPolicy
 from .linear_solver import LinearSolver
 from .observations import Observations
+from .orientation_frame import OrientationFrame
 from .parameter_mask import ParameterMask
 from .position_measurements import PositionMeasurements
 from .preconditioner import Preconditioner
@@ -24,6 +26,7 @@ __all__ = [
     "AdjustmentResult",
     "BundleAdjuster",
     "CameraCenterPriors",
+    "CameraOrientationPriors",
     "CauchyLoss",
     "CheckPointParameters",
     "ControlPointRole",
@@ -34,6 +37,7 @@ __all__ = [
     "InvalidObservationPolicy",
     "LinearSolver",
     "Observations",
+    "OrientationFrame",
     "ParameterMask",
     "PositionMeasurements",
     "Preconditioner",

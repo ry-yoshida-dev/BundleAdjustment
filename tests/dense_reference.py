@@ -11,6 +11,7 @@ from rotation import SingleRotation
 from bundle_adjustment import (
     BundleAdjuster,
     CameraCenterPriors,
+    CameraOrientationPriors,
     ControlPoints,
     Observations,
     ParameterMask,
@@ -21,6 +22,7 @@ from bundle_adjustment.solver import (
     ActiveProblem,
     BundleState,
     CameraPriorTerms,
+    OrientationPriorTerms,
     ParameterLayout,
     PointPriorTerms,
     PriorRowEquations,
@@ -103,6 +105,7 @@ def dense_problem[S: SingleRotation](
     mask: ParameterMask,
     camera_center_priors: CameraCenterPriors | None = None,
     control_points: ControlPoints | None = None,
+    orientation_priors: CameraOrientationPriors | None = None,
 ) -> DenseProblem:
     """
     Return J̃ with columns the reduced camera system, then 3 per eliminated point.
@@ -133,6 +136,7 @@ def dense_problem[S: SingleRotation](
         is_reduced_system_formed=True,
         camera_priors=CameraPriorTerms.create(camera_center_priors),
         point_priors=PointPriorTerms.create(control_points),
+        orientation_priors=OrientationPriorTerms.create(orientation_priors),
     )
     state = BundleState.from_reconstruction(
         reconstruction,

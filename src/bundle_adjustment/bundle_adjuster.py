@@ -29,6 +29,7 @@ from .solver import (
     ConstrainedScene,
     CovarianceEstimation,
     GaugeFreedom,
+    OrientationPriorTerms,
     ParameterLayout,
     PointElimination,
     PointPriorTerms,
@@ -315,8 +316,7 @@ class BundleAdjuster:
             state,
             layout,
             problem.structure,
-            context.camera_priors,
-            context.point_priors,
+            context,
         )
         return AdjustmentResult(
             reconstruction=refined,
@@ -338,6 +338,14 @@ class BundleAdjuster:
                 else PriorResiduals(
                     differences=problem.prior_evaluation.camera_centers.differences,
                     whitened=problem.prior_evaluation.camera_centers.errors,
+                )
+            ),
+            camera_orientation_residuals=(
+                None
+                if priors is None or priors.camera_orientations is None
+                else PriorResiduals(
+                    differences=problem.prior_evaluation.orientations.differences,
+                    whitened=problem.prior_evaluation.orientations.errors,
                 )
             ),
             control_point_residuals=(
@@ -427,8 +435,7 @@ class BundleAdjuster:
                 state,
                 layout,
                 structure,
-                context.camera_priors,
-                context.point_priors,
+                context,
             ),
         )
         factor = 1.0
@@ -439,6 +446,7 @@ class BundleAdjuster:
                 - estimation.rank_deficiency
             )
             camera_prior_norms = problem.prior_evaluation.camera_centers.squared_norms
+            orientation_norms = problem.prior_evaluation.orientations.squared_norms
             # A control point on a free point without observations adds as many
             # unknowns as equations, and its residual is not refined.
             point_priors = context.point_priors
@@ -449,7 +457,12 @@ class BundleAdjuster:
             ]
             redundancy = (
                 2 * structure.row_count
-                + 3 * (len(camera_prior_norms) + len(point_prior_norms))
+                + 3
+                * (
+                    len(camera_prior_norms)
+                    + len(point_prior_norms)
+                    + len(orientation_norms)
+                )
                 - rank
             )
             if redundancy <= 0:
@@ -463,6 +476,7 @@ class BundleAdjuster:
                     (self.loss, squared_norms),
                     (context.camera_priors.loss, camera_prior_norms),
                     (point_priors.loss, point_prior_norms),
+                    (context.orientation_priors.loss, orientation_norms),
                 )
             )
             factor = weighted_sum / redundancy
@@ -557,6 +571,9 @@ class BundleAdjuster:
             ),
             camera_priors=CameraPriorTerms.create(camera_center_priors, origin),
             point_priors=PointPriorTerms.create(self._control_points(priors), origin),
+            orientation_priors=OrientationPriorTerms.create(
+                None if priors is None else priors.camera_orientations
+            ),
         )
 
     @staticmethod

@@ -25,6 +25,7 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 | [point_prior_terms.py](point_prior_terms.py) | `PointPriorTerms`: weighted control points evaluated and linearized |
 | [point_prior_equations.py](point_prior_equations.py) | `PointPriorEquations`: point blocks and gradients that the weighted control points add before elimination |
 | [constrained_scene.py](constrained_scene.py) | `ConstrainedScene`: scene, mask, and excluded observations after applying the control point roles |
+| [orientation_prior_terms.py](orientation_prior_terms.py) | `OrientationPriorTerms`: camera orientation priors evaluated and linearized with the inverse left Jacobian of SO(3) |
 | [ray_triangulation.py](ray_triangulation.py) | `RayTriangulation`: world rays of observed pixels, their linear triangulation, and triangulation angles |
 | [residual_evaluation.py](residual_evaluation.py) | `ResidualEvaluation`: whitened residuals and robust costs of position priors |
 | [prior_evaluation.py](prior_evaluation.py) | `PriorEvaluation`: evaluation of all priors at one state |

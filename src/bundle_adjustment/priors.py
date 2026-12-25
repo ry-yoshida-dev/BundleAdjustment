@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from rotation import SingleRotation
 
 from .camera_center_priors import CameraCenterPriors
+from .camera_orientation_priors import CameraOrientationPriors
 from .control_points import ControlPoints
 from .reconstruction import Reconstruction
 
@@ -28,10 +29,13 @@ class Priors:
     control_points : ControlPoints or None, default None
         Points with measured positions: weighted, fixed, or check points;
         ``None`` for none.
+    camera_orientations : CameraOrientationPriors or None, default None
+        Measured camera orientations, such as from an IMU; ``None`` for none.
     """
 
     camera_centers: CameraCenterPriors | None = None
     control_points: ControlPoints | None = None
+    camera_orientations: CameraOrientationPriors | None = None
 
     def validate_for[S: SingleRotation](
         self, reconstruction: Reconstruction[S]
@@ -48,3 +52,5 @@ class Priors:
             self.camera_centers.validate_for(reconstruction)
         if self.control_points is not None:
             self.control_points.validate_for(reconstruction)
+        if self.camera_orientations is not None:
+            self.camera_orientations.validate_for(reconstruction)

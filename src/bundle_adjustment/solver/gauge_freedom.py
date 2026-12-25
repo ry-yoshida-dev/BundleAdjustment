@@ -7,13 +7,12 @@ from array_type import BoolArray, FloatArray
 
 from .batched import last_axis_length
 from .bundle_state import BundleState
-from .camera_prior_terms import CameraPriorTerms
 from .parameter_layout import (
     AUXILIARY_BLOCK_WIDTH,
     POSE_PARAMETER_COUNT,
     ParameterLayout,
 )
-from .point_prior_terms import PointPriorTerms
+from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
 
 _SIMILARITY_DIMENSION = 7
@@ -67,8 +66,7 @@ class GaugeFreedom:
         state: BundleState,
         layout: ParameterLayout,
         structure: ProblemStructure,
-        camera_priors: CameraPriorTerms,
-        point_priors: PointPriorTerms,
+        context: ProblemContext,
     ) -> GaugeFreedom:
         """
         Find the free similarity directions.
@@ -81,11 +79,10 @@ class GaugeFreedom:
             Free and fixed parameters.
         structure : ProblemStructure
             Eliminated points and observed fixed points.
-        camera_priors : CameraPriorTerms
-            Camera center priors, whose residuals the free directions keep.
-        point_priors : PointPriorTerms
-            Weighted control points, whose residuals the free directions keep
-            where their points are eliminated.
+        context : ProblemContext
+            Priors, whose residuals the free directions keep: weighted control
+            points where their points are eliminated, and the priors on camera
+            parameters.
         """
         points = structure.points
         pose_generators = cls._pose_generators(state)
@@ -99,14 +96,15 @@ class GaugeFreedom:
                     -1, _SIMILARITY_DIMENSION
                 ),
                 point_generators[
-                    np.intersect1d(point_priors.point_indices, points)
+                    np.intersect1d(context.point_priors.point_indices, points)
                 ].reshape(-1, _SIMILARITY_DIMENSION),
             ]
         )
         fixed = np.concatenate(
             [
                 np.pad(similarity_rows, ((0, 0), (0, width - _SIMILARITY_DIMENSION))),
-                camera_priors.gauge_rows(state, pose_generators, layout),
+                context.camera_priors.gauge_rows(state, pose_generators, layout),
+                context.orientation_priors.gauge_rows(state, pose_generators, layout),
             ]
         )
         generator_norms = np.sqrt(
