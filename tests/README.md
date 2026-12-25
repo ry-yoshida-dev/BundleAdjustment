@@ -2,7 +2,7 @@
 
 ## Overview
 
-Pytest suite for the `bundle_adjustment` package. Scenes have pinhole and radial-tangential cameras viewing a cube of points from varied elevations and rolls; dense references scatter each observation's Jacobian into one matrix to check every blockwise product.
+Pytest suite for the `bundle_adjustment` package. Scenes have pinhole and radial-tangential cameras viewing a cube of points from varied elevations and rolls, or a nadir block over terrain; dense references scatter each observation's Jacobian into one matrix to check every blockwise product.
 
 ## Components
 
@@ -15,6 +15,8 @@ Pytest suite for the `bundle_adjustment` package. Scenes have pinhole and radial
 | [test_schur_solvers.py](test_schur_solvers.py) | Dense and iterative solutions of the reduced system |
 | [test_covariances.py](test_covariances.py) | Covariances against the dense inverse and pseudo-inverse and Monte Carlo, gauge, fixed entries, variance factor, undetermined parameters, and priors |
 | [test_control_points.py](test_control_points.py) | Control points: gradients, elimination, and linear model against dense references, gauge from control points, fixed and check points, robust losses, solver agreement, covariances, variance factor, and validation |
+| [aerial_scene.py](aerial_scene.py) | Nadir flight over terrain with barrel distortion, markers, and the closed-form similarity of Umeyama |
+| [test_doming.py](test_doming.py) | Doming of a block adjusted without its distortion: left by a similarity, removed by control points, camera centers, or both |
 | [test_gauge_freedom.py](test_gauge_freedom.py) | Gauge freedom left by fixed parameters, camera center priors, and control points of each role, including points on one line |
 | [test_camera_center_priors.py](test_camera_center_priors.py) | Camera center priors: gradients and Jacobians against finite differences, reduced system and linear model against dense references, recovery without a gauge, lever arms, robust losses, solver agreement, residuals, and validation |
 | [test_parameter_layout.py](test_parameter_layout.py) | Pose and intrinsic blocks, pinned entries, and the order of free parameters |
