@@ -307,7 +307,7 @@ class BundleAdjuster:
         gauge = GaugeFreedom.create(
             state,
             layout,
-            problem.structure.points,
+            problem.structure,
             context.camera_priors,
             context.point_priors,
         )
@@ -413,7 +413,7 @@ class BundleAdjuster:
             GaugeFreedom.create(
                 state,
                 layout,
-                structure.points,
+                structure,
                 context.camera_priors,
                 context.point_priors,
             ),

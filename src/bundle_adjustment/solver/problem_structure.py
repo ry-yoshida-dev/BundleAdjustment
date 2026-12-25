@@ -38,6 +38,8 @@ class ProblemStructure:
         Eliminated points, the free points with active observations, (P_e,).
     row_points : IntegerArray
         Eliminated point of each of the first E rows, with shape (E,).
+    fixed_points : IntegerArray
+        Fixed points with active observations, ascending, with shape (P_f,).
     point_sum : KeyedSum
         Sum of the first E rows by eliminated point.
     intrinsic_rows : tuple[IntegerArray, ...]
@@ -54,6 +56,7 @@ class ProblemStructure:
     eliminated_count: int
     points: IntegerArray
     row_points: IntegerArray
+    fixed_points: IntegerArray
     point_sum: KeyedSum
     intrinsic_rows: tuple[IntegerArray, ...]
     groups: tuple[BlockGroup, ...]
@@ -172,6 +175,7 @@ class ProblemStructure:
             eliminated_count=eliminated_count,
             points=eliminated,
             row_points=row_points,
+            fixed_points=np.unique(observations.point_indices[rows[eliminated_count:]]),
             point_sum=KeyedSum.from_keys(row_points, point_count),
             intrinsic_rows=intrinsic_rows,
             groups=group_tuple,

@@ -3,13 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from array_type import FloatArray, IntegerArray
+from array_type import FloatArray
 
 from .batched import last_axis_length
 from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
 from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
 from .point_prior_terms import PointPriorTerms
+from .problem_structure import ProblemStructure
 
 _SIMILARITY_DIMENSION = 7
 _RANK_TOLERANCE = 1e-10
@@ -27,7 +28,11 @@ class GaugeFreedom:
     move no fixed parameter and change no prior residual remain free and span the
     null space of the normal matrix that the gauge causes: seven dimensions when
     nothing constrains the scene, none when the gauge is fixed or the priors
-    determine it, such as three camera center priors not on one line.
+    determine it, such as three camera center priors not on one line. Fixed points
+    constrain the gauge only through active observations, so unobserved ones are
+    left out. Every constraint is one row of a matrix with seven columns, whose
+    thin singular value decomposition costs time linear in the number of rows and
+    memory independent of it.
 
     Parameters
     ----------
@@ -46,7 +51,7 @@ class GaugeFreedom:
         cls,
         state: BundleState,
         layout: ParameterLayout,
-        points: IntegerArray,
+        structure: ProblemStructure,
         camera_priors: CameraPriorTerms,
         point_priors: PointPriorTerms,
     ) -> GaugeFreedom:
@@ -59,14 +64,15 @@ class GaugeFreedom:
             Parameters the directions are tangent at.
         layout : ParameterLayout
             Free and fixed parameters.
-        points : IntegerArray
-            Eliminated points, with shape (P_e,).
+        structure : ProblemStructure
+            Eliminated points and observed fixed points.
         camera_priors : CameraPriorTerms
             Camera center priors, whose residuals the free directions keep.
         point_priors : PointPriorTerms
             Weighted control points, whose residuals the free directions keep
             where their points are eliminated.
         """
+        points = structure.points
         pose_generators = cls._pose_generators(state)
         point_generators = cls._point_generators(state.points)
         camera_prior_motions = (
@@ -76,7 +82,7 @@ class GaugeFreedom:
         fixed = np.concatenate(
             [
                 pose_generators[~layout.pose_free],
-                point_generators[~layout.free_points].reshape(
+                point_generators[structure.fixed_points].reshape(
                     -1, _SIMILARITY_DIMENSION
                 ),
                 camera_prior_motions.reshape(-1, _SIMILARITY_DIMENSION),
@@ -92,7 +98,14 @@ class GaugeFreedom:
         norms = np.where(norms > 0.0, norms, 1.0)
         null_space = np.eye(_SIMILARITY_DIMENSION)
         if len(fixed) > 0:
-            _, values, vectors = np.linalg.svd(fixed / norms, full_matrices=True)
+            # Zero rows complete the right singular vectors when there are fewer
+            # than seven constraints, without changing the null space.
+            padding = np.zeros(
+                (max(_SIMILARITY_DIMENSION - len(fixed), 0), _SIMILARITY_DIMENSION)
+            )
+            _, values, vectors = np.linalg.svd(
+                np.concatenate([fixed / norms, padding]), full_matrices=False
+            )
             largest = float(np.linalg.norm(values, ord=np.inf))
             rank = int(np.count_nonzero(values > _RANK_TOLERANCE * largest))
             null_space = vectors[rank:].T

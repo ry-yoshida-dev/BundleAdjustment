@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import tracemalloc
+from collections.abc import Callable
+
 import numpy as np
 import pytest
 from rotation import RotationMatrix
@@ -19,7 +22,7 @@ from bundle_adjustment import (
     TerminationReason,
 )
 
-from .conftest import FIXED_DISTORTION, Scene, camera_centers
+from .conftest import FIXED_DISTORTION, Scene, camera_centers, make_scene
 
 FIXED_PARAMETERS = {0: ["skew"], 1: list(FIXED_DISTORTION)}
 
@@ -145,3 +148,69 @@ def test_check_and_fixed_points_count_as_their_roles(scene: Scene) -> None:
             scene.truth, scene.observations, _free_mask(scene), priors
         )
         assert result.gauge_dimension == dimension
+
+
+def _peak_megabytes(run: Callable[[], object]) -> float:
+    """Return the peak memory, in MiB, that ``run`` allocates through Python and NumPy."""
+    tracemalloc.start()
+    try:
+        _ = run()
+        return tracemalloc.get_traced_memory()[1] / 2**20
+    finally:
+        tracemalloc.stop()
+
+
+def test_unobserved_fixed_points_leave_the_gauge_free(scene: Scene) -> None:
+    observations = scene.observations
+    is_kept = np.not_equal(observations.point_indices, 0)
+    unobserved = Observations(
+        image_indices=observations.image_indices[is_kept],
+        point_indices=observations.point_indices[is_kept],
+        pixels=observations.pixels[is_kept],
+    )
+    mask = ParameterMask.create(
+        scene.truth, fixed_intrinsic_parameters=FIXED_PARAMETERS, fixed_points=[0]
+    )
+    result = BundleAdjuster().adjust(scene.truth, unobserved, mask)
+    assert result.gauge_dimension == 7
+
+
+class TestScaling:
+    """The gauge analysis stays linear in the number of constraints."""
+
+    def test_many_camera_center_priors(self) -> None:
+        scene = make_scene(image_count=8, point_count=30, seed=0)
+        images = np.arange(6000) % 8
+        priors = Priors(
+            camera_centers=CameraCenterPriors(
+                image_indices=images,
+                measurements=PositionMeasurements.isotropic(
+                    camera_centers(scene.truth)[images], 0.01
+                ),
+            )
+        )
+        adjuster = BundleAdjuster()
+        mask = _free_mask(scene)
+        peak = _peak_megabytes(
+            lambda: adjuster.adjust(scene.truth, scene.observations, mask, priors)
+        )
+        # A full singular value decomposition of the 18000 prior rows took 5 GB.
+        assert peak < 64.0
+
+    def test_check_point_in_a_large_scene(self) -> None:
+        scene = make_scene(image_count=8, point_count=3000, seed=0)
+        priors = Priors(
+            control_points=ControlPoints(
+                point_indices=np.array([5]),
+                measurements=PositionMeasurements.isotropic(
+                    scene.truth.points[[5]], 0.01
+                ),
+                roles=[ControlPointRole.CHECK],
+            )
+        )
+        adjuster = BundleAdjuster()
+        peak = _peak_megabytes(
+            lambda: adjuster.adjust(scene.truth, scene.observations, scene.mask, priors)
+        )
+        # The triangulation fixes the other 2999 points, which took 1.3 GB.
+        assert peak < 256.0
