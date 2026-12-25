@@ -380,6 +380,8 @@ class TestSettings:
             lambda: BundleAdjuster(forcing_tolerance=1.0),
             lambda: BundleAdjuster(min_gain_ratio=-0.1),
             lambda: BundleAdjuster(max_deactivated_fraction=0.0),
+            lambda: BundleAdjuster(gauge_rank_tolerance=0.0),
+            lambda: BundleAdjuster(covariance_rank_tolerance=float("inf")),
         ],
     )
     def test_rejects_invalid_settings(

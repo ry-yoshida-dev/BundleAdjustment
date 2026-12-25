@@ -12,8 +12,6 @@ from .keyed_sum import KeyedSum
 from .normal_equations import NormalEquations
 from .point_elimination import PointElimination
 
-_RANK_TOLERANCE = 1e-12
-
 
 @dataclass(frozen=True)
 class CovarianceEstimation:
@@ -21,11 +19,12 @@ class CovarianceEstimation:
     Blocks of the inverse normal matrix: all camera parameters and each point.
 
     Each point block V_j is decomposed once by ``eigh``; directions with
-    eigenvalues below 1e-12 of its largest are undetermined, such as the ray of a
+    eigenvalues below a rank tolerance, such as 1e-12, times its largest are
+    undetermined, such as the ray of a
     point seen once, and are left out by inverting only the others. The reduced
     camera system is Jacobi-scaled to unit diagonal before its Cholesky
     factorization, and it counts as determined when LAPACK's estimate of its
-    reciprocal condition number exceeds the same 1e-12. With a fixed gauge it is then inverted directly. With a free
+    reciprocal condition number exceeds the same tolerance. With a fixed gauge it is then inverted directly. With a free
     gauge, its null space, the free similarity directions, is filled in by adding
     their projector, and the result is projected onto the complement of the full
     null space, which gives the Moore-Penrose inverse of the normal matrix: the
@@ -57,7 +56,7 @@ class CovarianceEstimation:
 
     @classmethod
     def compute(
-        cls, equations: NormalEquations, gauge: GaugeFreedom
+        cls, equations: NormalEquations, gauge: GaugeFreedom, rank_tolerance: float
     ) -> CovarianceEstimation:
         """
         Invert the normal matrix blockwise.
@@ -68,18 +67,23 @@ class CovarianceEstimation:
             Undamped normal equations.
         gauge : GaugeFreedom
             Free similarity directions.
+        rank_tolerance : float
+            Relative eigenvalue of a point block and reciprocal condition number
+            of the reduced camera system below which they count as singular.
 
         Raises
         ------
         numpy.linalg.LinAlgError
             If the free parameters are not determined beyond the gauge.
         """
-        inverse_points, is_null = cls.inverse_point_blocks(equations.point_matrices)
+        inverse_points, is_null = cls.inverse_point_blocks(
+            equations.point_matrices, rank_tolerance
+        )
         is_pinned = equations.layout.is_pinned
         elimination = PointElimination.with_inverse(
             equations, inverse_points, is_pinned.astype(np.float64)
         )
-        camera = cls._camera_inverse(elimination, gauge)
+        camera = cls._camera_inverse(elimination, gauge, rank_tolerance)
         points: FloatArray = (
             inverse_points
             + inverse_points @ cls.coupled(elimination, camera) @ inverse_points
@@ -102,7 +106,7 @@ class CovarianceEstimation:
 
     @staticmethod
     def inverse_point_blocks(
-        point_matrices: FloatArray,
+        point_matrices: FloatArray, rank_tolerance: float
     ) -> tuple[FloatArray, BoolArray]:
         """
         Return the pseudo-inverse of each point block and its undetermined directions.
@@ -111,16 +115,19 @@ class CovarianceEstimation:
         ----------
         point_matrices : FloatArray
             Point blocks V_j, with shape (P, 3, 3).
+        rank_tolerance : float
+            Eigenvalue, relative to the largest of its block, below which a
+            direction is left out.
 
         Returns
         -------
         tuple[FloatArray, BoolArray]
-            Inverses with the directions of eigenvalues below 1e-12 of the
-            largest left out, (P, 3, 3), and whether each eigenvalue is left
+            Inverses with the directions of eigenvalues below the tolerance
+            left out, (P, 3, 3), and whether each eigenvalue is left
             out, (P, 3).
         """
         values, vectors = np.linalg.eigh(point_matrices)
-        is_null = values <= _RANK_TOLERANCE * values[:, -1:]
+        is_null = values <= rank_tolerance * values[:, -1:]
         inverse_values = np.where(is_null, 0.0, 1.0 / np.where(is_null, 1.0, values))
         inverse_points = (vectors * inverse_values[:, np.newaxis, :]) @ transposed(
             vectors
@@ -129,7 +136,7 @@ class CovarianceEstimation:
 
     @staticmethod
     def _camera_inverse(
-        elimination: PointElimination, gauge: GaugeFreedom
+        elimination: PointElimination, gauge: GaugeFreedom, rank_tolerance: float
     ) -> FloatArray:
         """Return a generalized inverse of S, its inverse when the gauge is fixed."""
         size = elimination.size
@@ -153,7 +160,7 @@ class CovarianceEstimation:
         reciprocal_condition = 0.0
         if info == 0:
             reciprocal_condition, _ = dpocon(factor, norm, uplo="L")
-        if reciprocal_condition <= _RANK_TOLERANCE:
+        if reciprocal_condition <= rank_tolerance:
             raise np.linalg.LinAlgError(
                 "Invalid covariances: the free parameters are not determined beyond the gauge."
             )

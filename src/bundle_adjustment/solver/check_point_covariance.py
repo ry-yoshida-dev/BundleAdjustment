@@ -49,6 +49,7 @@ class CheckPointCovariance:
         is_check_observation: BoolArray,
         is_check_point: BoolArray,
         camera: FloatArray,
+        rank_tolerance: float,
     ) -> CheckPointCovariance:
         """
         Predict the covariances of the check points at ``state``.
@@ -66,6 +67,9 @@ class CheckPointCovariance:
         camera : FloatArray
             Covariance Σ_c of the reduced camera system, with shape
             (system size, system size).
+        rank_tolerance : float
+            Eigenvalue of a point block, relative to its largest, below which a
+            direction is undetermined.
         """
         check_context = replace(
             context,
@@ -85,7 +89,7 @@ class CheckPointCovariance:
         )
         equations = problem.equations
         inverse_points, is_null = CovarianceEstimation.inverse_point_blocks(
-            equations.point_matrices
+            equations.point_matrices, rank_tolerance
         )
         elimination = PointElimination.with_inverse(
             equations,

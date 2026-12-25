@@ -16,9 +16,6 @@ from .parameter_layout import (
 from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
 
-_RANK_TOLERANCE = 1e-6
-_DETERMINED_TOLERANCE = 1e-6
-
 
 @dataclass(frozen=True)
 class GaugeFreedom:
@@ -38,7 +35,8 @@ class GaugeFreedom:
     the scene, none when the gauge is fixed or the priors determine it, such as
     three camera center priors not on one line with fixed lever arms. With
     the columns scaled to unit norm, singular values of the constraints below
-    1e-6 of the largest count as free: a converged scene satisfies a
+    a rank tolerance, such as 1e-6, times the largest count as free: a
+    converged scene satisfies a
     degeneracy, such as optical axes that meet, only to the accuracy of the
     adjustment. Fixed points
     constrain the gauge only through active observations, so unobserved ones are
@@ -69,6 +67,8 @@ class GaugeFreedom:
         layout: ParameterLayout,
         structure: ProblemStructure,
         context: ProblemContext,
+        rank_tolerance: float,
+        determined_tolerance: float,
     ) -> GaugeFreedom:
         """
         Find the free similarity directions.
@@ -85,6 +85,12 @@ class GaugeFreedom:
             Priors, whose residuals the free directions keep: weighted control
             points where their points are eliminated or system points, the
             priors on camera parameters, and the scale bars.
+        rank_tolerance : float
+            Singular value of the scaled constraints, relative to the largest,
+            below which a direction counts as free.
+        determined_tolerance : float
+            Largest entry of a unit free direction at an auxiliary block below
+            which the block counts as determined.
         """
         points = structure.points
         pose_generators = cls._pose_generators(state)
@@ -129,13 +135,13 @@ class GaugeFreedom:
                 np.concatenate([fixed / norms, padding]), full_matrices=False
             )
             largest = float(np.linalg.norm(values, ord=np.inf))
-            rank = int(np.count_nonzero(values > _RANK_TOLERANCE * largest))
+            rank = int(np.count_nonzero(values > rank_tolerance * largest))
             null_space = vectors[rank:].T
         auxiliary_motion = null_space[SIMILARITY_DIMENSION:].reshape(
             auxiliary_count, AUXILIARY_BLOCK_WIDTH * last_axis_length(null_space)
         )
         is_auxiliary_determined = np.all(
-            np.less_equal(np.abs(auxiliary_motion), _DETERMINED_TOLERANCE), axis=1
+            np.less_equal(np.abs(auxiliary_motion), determined_tolerance), axis=1
         )
         null_space = null_space / norms[:, np.newaxis]
         dimension = last_axis_length(null_space)

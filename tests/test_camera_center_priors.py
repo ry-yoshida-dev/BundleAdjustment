@@ -599,6 +599,18 @@ class TestDegenerateInputs:
         assert result.gauge_dimension == 0
         assert result.is_lever_arm_determined
 
+    def test_gauge_tolerances_are_settings(self) -> None:
+        """A rank tolerance near one counts the weakest directions as free."""
+        scene = make_scene(image_count=8, point_count=30, seed=3, target_spread=1.0)
+        priors = Priors(
+            camera_centers=_priors(scene.truth, is_lever_arm_estimated=True)
+        )
+        result = BundleAdjuster(
+            gauge_rank_tolerance=0.9, gauge_determined_tolerance=1.0
+        ).adjust(scene.truth, scene.observations, _free_mask(scene), priors)
+        assert result.gauge_dimension > 0
+        assert result.is_lever_arm_determined
+
 
 class TestValidation:
     def test_measurements_reject_invalid_input(self) -> None:

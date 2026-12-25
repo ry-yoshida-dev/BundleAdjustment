@@ -120,6 +120,21 @@ class BundleAdjuster:
         may deactivate; beyond it the adjustment stops with
         ``TerminationReason.OBSERVATIONS_DEACTIVATED`` instead of converging
         on what is left.
+    gauge_rank_tolerance : float, default 1e-6
+        Singular value of the unit-scaled gauge constraints, relative to the
+        largest, below which a similarity direction counts as free; it sets
+        ``gauge_dimension``. Not smaller than the accuracy of the adjustment, at
+        which a converged scene meets a degeneracy such as optical axes that
+        meet.
+    gauge_determined_tolerance : float, default 1e-6
+        Largest entry of a unit free direction at a lever arm or bias below
+        which it counts as determined (``is_lever_arm_determined``,
+        ``is_bias_determined``).
+    covariance_rank_tolerance : float, default 1e-12
+        Relative eigenvalue of a point block, and reciprocal condition number
+        of the scaled reduced camera system, below which ``covariances`` treats
+        them as singular: undetermined points become NaN, and an undetermined
+        camera system raises.
 
     Raises
     ------
@@ -148,6 +163,9 @@ class BundleAdjuster:
     min_gain_ratio: float = 1e-3
     check_point_parameters: CheckPointParameters = _DEFAULT_CHECK_POINT_PARAMETERS
     max_deactivated_fraction: float = 0.5
+    gauge_rank_tolerance: float = 1e-6
+    gauge_determined_tolerance: float = 1e-6
+    covariance_rank_tolerance: float = 1e-12
 
     def __post_init__(self) -> None:
         """Validate the settings."""
@@ -170,6 +188,9 @@ class BundleAdjuster:
         for name, value in (
             ("initial damping", self.initial_damping),
             ("relative step", self.relative_step),
+            ("gauge rank tolerance", self.gauge_rank_tolerance),
+            ("gauge determined tolerance", self.gauge_determined_tolerance),
+            ("covariance rank tolerance", self.covariance_rank_tolerance),
         ):
             if not (np.isfinite(value) and value > 0.0):
                 raise ValueError(
@@ -350,6 +371,8 @@ class BundleAdjuster:
             layout,
             problem.structure,
             context,
+            self.gauge_rank_tolerance,
+            self.gauge_determined_tolerance,
         )
         return AdjustmentResult(
             reconstruction=refined,
@@ -490,7 +513,10 @@ class BundleAdjuster:
                 layout,
                 structure,
                 context,
+                self.gauge_rank_tolerance,
+                self.gauge_determined_tolerance,
             ),
+            self.covariance_rank_tolerance,
         )
         factor = 1.0
         if use_variance_factor:
@@ -576,7 +602,12 @@ class BundleAdjuster:
                 is_check_point = np.zeros(reconstruction.point_count, dtype=np.bool_)
                 is_check_point[indices[control_points.is_excluded]] = True
                 check_points = CheckPointCovariance.compute(
-                    context, state, scene.is_excluded, is_check_point, estimation.camera
+                    context,
+                    state,
+                    scene.is_excluded,
+                    is_check_point,
+                    estimation.camera,
+                    self.covariance_rank_tolerance,
                 )
                 point_covariances[check_points.points] = (
                     check_points.covariances * factor
