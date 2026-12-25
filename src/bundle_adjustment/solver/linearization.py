@@ -9,7 +9,7 @@ from camera_parameter import DerivativeMethod
 from ..robust_loss import RobustLoss
 from .bundle_state import BundleState
 from .observation_evaluation import ObservationEvaluation
-from .parameter_layout import ParameterLayout
+from .parameter_layout import LEVER_ARM_PARAMETER_COUNT, ParameterLayout
 from .problem_structure import ProblemStructure
 from .robust_correction import RobustCorrection
 
@@ -28,7 +28,8 @@ class Linearization:
     ----------
     camera_jacobians : tuple[FloatArray, ...]
         J̃ of each block group's slots, with shape (S_g, 2, w_g); pinned columns
-        are zero, and the column of tied intrinsic parameters is the sum of theirs.
+        are zero, the column of tied intrinsic parameters is the sum of theirs,
+        and the lever arm group has no slots.
     point_jacobians : FloatArray
         J̃ with respect to the point of the first E rows, with shape (E, 2, 3).
     residuals : FloatArray
@@ -116,11 +117,17 @@ class Linearization:
         ]
         camera_jacobians = [pose_jacobians]
         for group, members in zip(
-            structure.groups[1:], layout.width_groups, strict=True
+            structure.groups[1 : 1 + len(layout.width_groups)],
+            layout.width_groups,
+            strict=True,
         ):
             camera_jacobians.append(
                 row_whitening[group.slot_rows]
                 @ np.concatenate([parameter_derivatives[index] for index in members])
+            )
+        if layout.lever_arm_offset >= 0:
+            camera_jacobians.append(
+                np.zeros((0, 2, LEVER_ARM_PARAMETER_COUNT), dtype=np.float64)
             )
         for group_jacobians, group in zip(
             camera_jacobians, structure.groups, strict=True

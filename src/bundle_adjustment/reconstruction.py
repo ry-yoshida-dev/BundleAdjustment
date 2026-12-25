@@ -114,6 +114,38 @@ class Reconstruction[S: SingleRotation]:
             raise ValueError(f"Invalid {name}: must lie in [0, {count}).")
         return indices
 
+    @staticmethod
+    def index_vector(values: npt.ArrayLike, length: int, name: str) -> IntegerArray:
+        """
+        Convert indices of items not yet known to an int64 array of a given length.
+
+        Parameters
+        ----------
+        values : array_like
+            Indices with shape (length,).
+        length : int
+            Number of indices expected.
+        name : str
+            Name of the indices in error messages.
+
+        Raises
+        ------
+        ValueError
+            If the shape is not (length,), or a value is not an integer or is
+            negative.
+        """
+        array = np.asarray(values)
+        if array.shape != (length,):
+            raise ValueError(
+                f"Invalid {name}: must have shape ({length},), got shape {array.shape}."
+            )
+        if length > 0 and not np.issubdtype(array.dtype, np.integer):
+            raise ValueError(f"Invalid {name}: must be integers.")
+        indices = np.array(array, dtype=np.int64, copy=True)
+        if np.any(indices < 0):
+            raise ValueError(f"Invalid {name}: must not be negative.")
+        return indices
+
     @property
     def image_count(self) -> int:
         """Return the number of images N."""

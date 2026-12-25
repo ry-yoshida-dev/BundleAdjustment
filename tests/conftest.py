@@ -36,17 +36,26 @@ class Scene:
 
 
 def make_scene(
-    image_count: int, point_count: int, seed: int, intrinsic_count: int = 2
+    image_count: int,
+    point_count: int,
+    seed: int,
+    intrinsic_count: int = 2,
+    target_spread: float = 0.0,
 ) -> Scene:
     """
     Return cameras around a cube of points, with varied elevations and rolls.
 
     Images cycle through a pinhole, a radial-tangential, and a second pinhole
     camera, the first ``intrinsic_count`` of them; the gauge, the skews, and the
-    higher distortion coefficients are fixed.
+    higher distortion coefficients are fixed. Each camera aims at the center of
+    the cube, or at a point drawn uniformly within ``target_spread`` of it, so
+    that the optical axes do not all meet.
     """
     generator = np.random.default_rng(seed)
     points = generator.uniform(-1.0, 1.0, (point_count, 3))
+    targets = np.zeros((image_count, 3))
+    if target_spread > 0.0:
+        targets = generator.uniform(-target_spread, target_spread, (image_count, 3))
     image_size = np.array([640, 480])
     candidates: list[SingleIntrinsic[CameraModel]] = [
         SingleIntrinsic(
@@ -93,7 +102,9 @@ def make_scene(
             ]
         )
         extrinsics.append(
-            SingleExtrinsic.look_at(eye, [0.0, 0.0, 0.0], up, RotationMatrix, RIGHT)
+            SingleExtrinsic.look_at(
+                eye, cast(FloatArray, targets[index]), up, RotationMatrix, RIGHT
+            )
         )
     truth = Reconstruction(
         intrinsics=intrinsics,
@@ -180,3 +191,60 @@ def largest_magnitude(array: FloatArray) -> float:
 def scene() -> Scene:
     """Return eight images of forty points."""
     return make_scene(image_count=8, point_count=40, seed=0)
+
+
+def transformed(
+    reconstruction: Reconstruction[RotationMatrix],
+    rotation_vector: FloatArray,
+    scale: float,
+    translation: FloatArray,
+) -> Reconstruction[RotationMatrix]:
+    """
+    Return the scene moved by the similarity ``X ↦ s Q X + t``, which keeps every pixel.
+
+    Points and camera centers move by the similarity and rotations become ``R Qᵀ``.
+    """
+    rotation = cast(
+        FloatArray,
+        RotationVectors(value=rotation_vector[np.newaxis]).rotation_matrix[0],
+    )
+    rotations = (
+        np.stack([extrinsic.rotation_matrix for extrinsic in reconstruction.extrinsics])
+        @ rotation.T
+    )
+    centers = (
+        scale
+        * np.stack([extrinsic.camera_center for extrinsic in reconstruction.extrinsics])
+        @ rotation.T
+        + translation
+    )
+    translations = -(rotations @ centers[:, :, np.newaxis])
+    matrices = np.concatenate([rotations, translations], axis=2)
+    return Reconstruction(
+        intrinsics=reconstruction.intrinsics,
+        extrinsics=[
+            SingleExtrinsic.from_matrix(
+                cast(FloatArray, matrices[index]), RotationMatrix, RIGHT
+            )
+            for index in range(reconstruction.image_count)
+        ],
+        intrinsic_indices=reconstruction.intrinsic_indices,
+        points=scale * reconstruction.points @ rotation.T + translation,
+    )
+
+
+def camera_centers(reconstruction: Reconstruction[RotationMatrix]) -> FloatArray:
+    """Return the camera centers of a scene, with shape (N, 3)."""
+    return np.stack(
+        [extrinsic.camera_center for extrinsic in reconstruction.extrinsics]
+    )
+
+
+def antenna_positions(
+    reconstruction: Reconstruction[RotationMatrix], lever_arm: FloatArray
+) -> FloatArray:
+    """Return ``C + Rᵀ l`` of each image, where a GNSS antenna with lever arm l sits."""
+    rotations = np.stack(
+        [extrinsic.rotation_matrix for extrinsic in reconstruction.extrinsics]
+    )
+    return camera_centers(reconstruction) + np.swapaxes(rotations, 1, 2) @ lever_arm

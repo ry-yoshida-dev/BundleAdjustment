@@ -9,7 +9,11 @@ from ..observations import Observations
 from .block_group import BlockGroup
 from .block_pair import BlockPair
 from .keyed_sum import KeyedSum
-from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
+from .parameter_layout import (
+    LEVER_ARM_PARAMETER_COUNT,
+    POSE_PARAMETER_COUNT,
+    ParameterLayout,
+)
 
 
 @dataclass(frozen=True)
@@ -39,7 +43,8 @@ class ProblemStructure:
     intrinsic_rows : tuple[IntegerArray, ...]
         Rows of each intrinsic's images, ascending.
     groups : tuple[BlockGroup, ...]
-        Pose blocks, then the intrinsic blocks of each width.
+        Pose blocks, then the intrinsic blocks of each width, then the lever arm
+        block when it is estimated, which no observation touches.
     pairs : tuple[BlockPair, ...]
         Nonzero blocks between each two groups g ≤ h.
     """
@@ -128,6 +133,20 @@ class ProblemStructure:
                     ),
                     slot_rows,
                     slot_blocks,
+                    row_points,
+                    row_count,
+                    eliminated_count,
+                    point_count,
+                )
+            )
+        if layout.lever_arm_offset >= 0:
+            empty = np.zeros(0, dtype=np.int64)
+            groups.append(
+                BlockGroup.create(
+                    LEVER_ARM_PARAMETER_COUNT,
+                    np.array([layout.lever_arm_offset], dtype=np.int64),
+                    empty,
+                    empty,
                     row_points,
                     row_count,
                     eliminated_count,

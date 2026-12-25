@@ -7,6 +7,7 @@ from array_type import FloatArray, IntegerArray
 
 from .batched import last_axis_length
 from .bundle_state import BundleState
+from .camera_prior_terms import CameraPriorTerms
 from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
 
 _SIMILARITY_DIMENSION = 7
@@ -16,15 +17,16 @@ _RANK_TOLERANCE = 1e-10
 @dataclass(frozen=True)
 class GaugeFreedom:
     """
-    Similarity transformations of the scene that the fixed parameters leave free.
+    Similarity transformations of the scene that the fixed parameters and the priors leave free.
 
     Projections do not change under ``X ↦ s Q X + t`` applied to points and camera
     centers with ``R ↦ R Qᵀ``. Its infinitesimal generators move the rotation
     increment of each image by ``−R ω``, each camera center and point by
-    ``ω × X + τ + σ X``, and no intrinsic. The combinations that move no fixed
-    parameter remain free and span the null space of the normal matrix that the
-    gauge causes: seven dimensions when nothing that moves is fixed, none when the
-    gauge is fixed.
+    ``ω × X + τ + σ X``, and no intrinsic and no lever arm. The combinations that
+    move no fixed parameter and change no prior residual remain free and span the
+    null space of the normal matrix that the gauge causes: seven dimensions when
+    nothing constrains the scene, none when the gauge is fixed or the priors
+    determine it, such as three camera center priors not on one line.
 
     Parameters
     ----------
@@ -40,7 +42,11 @@ class GaugeFreedom:
 
     @classmethod
     def create(
-        cls, state: BundleState, layout: ParameterLayout, points: IntegerArray
+        cls,
+        state: BundleState,
+        layout: ParameterLayout,
+        points: IntegerArray,
+        camera_priors: CameraPriorTerms,
     ) -> GaugeFreedom:
         """
         Find the free similarity directions.
@@ -53,15 +59,22 @@ class GaugeFreedom:
             Free and fixed parameters.
         points : IntegerArray
             Eliminated points, with shape (P_e,).
+        camera_priors : CameraPriorTerms
+            Camera center priors, whose residuals the free directions keep.
         """
         pose_generators = cls._pose_generators(state)
         point_generators = cls._point_generators(state.points)
+        camera_prior_motions = (
+            camera_priors.pose_jacobians(state)
+            @ pose_generators[camera_priors.image_indices]
+        )
         fixed = np.concatenate(
             [
                 pose_generators[~layout.pose_free],
                 point_generators[~layout.free_points].reshape(
                     -1, _SIMILARITY_DIMENSION
                 ),
+                camera_prior_motions.reshape(-1, _SIMILARITY_DIMENSION),
             ]
         )
         norms = np.sqrt(

@@ -9,11 +9,14 @@ from camera_parameter import DerivativeMethod
 from rotation import SingleRotation
 
 from .adjustment_result import AdjustmentResult
+from .camera_center_priors import CameraCenterPriors
 from .invalid_observation_policy import InvalidObservationPolicy
 from .linear_solver import LinearSolver
 from .observations import Observations
 from .parameter_mask import ParameterMask
 from .preconditioner import Preconditioner
+from .prior_residuals import PriorResiduals
+from .priors import Priors
 from .reconstruction import Reconstruction
 from .reconstruction_covariance import ReconstructionCovariance
 from .robust_loss import RobustLoss
@@ -21,6 +24,7 @@ from .robust_losses import TrivialLoss
 from .solver import (
     ActiveProblem,
     BundleState,
+    CameraPriorTerms,
     CovarianceEstimation,
     GaugeFreedom,
     ParameterLayout,
@@ -164,13 +168,16 @@ class BundleAdjuster:
         reconstruction: Reconstruction[S],
         observations: Observations,
         mask: ParameterMask | None = None,
+        priors: Priors | None = None,
     ) -> AdjustmentResult[S]:
         """
-        Refine ``reconstruction`` to fit ``observations``.
+        Refine ``reconstruction`` to fit ``observations`` and ``priors``.
 
         Observations that do not project validly at the start are left out.
         Observations that a step makes invalid, such as by moving a point behind
-        a camera, are handled by ``invalid_observation_policy``.
+        a camera, are handled by ``invalid_observation_policy``. Priors are always
+        used; once they determine the similarity of the scene, the mask should not
+        fix the gauge.
 
         Parameters
         ----------
@@ -180,16 +187,20 @@ class BundleAdjuster:
             Observed pixels of points in images.
         mask : ParameterMask or None, default None
             Free parameters; ``None`` frees every parameter.
+        priors : Priors or None, default None
+            Measurements of camera centers; ``None`` for none.
 
         Raises
         ------
         ValueError
-            If the observations or the mask do not match the reconstruction.
+            If the observations, the mask, or the priors do not match the
+            reconstruction.
         """
-        mask = self._mask(reconstruction, observations, mask)
-        context = self._context(observations, ParameterLayout.from_mask(mask))
+        mask = self._mask(reconstruction, observations, mask, priors)
+        camera_center_priors = None if priors is None else priors.camera_centers
+        context = self._context(observations, mask, camera_center_priors)
         layout = context.layout
-        state = BundleState.from_reconstruction(reconstruction)
+        state = self._state(reconstruction, camera_center_priors)
         every_row = np.arange(observations.count)
         start = context.evaluate(state, every_row)
         problem = ActiveProblem.create(context, state, start.is_valid, start, every_row)
@@ -232,22 +243,30 @@ class BundleAdjuster:
                 evaluation = context.evaluate(
                     candidate, structure.rows, structure.intrinsic_rows
                 )
+                prior_evaluation = context.evaluate_priors(candidate)
                 is_kept = evaluation.is_valid
                 if self.invalid_observation_policy.is_deactivating or np.all(is_kept):
-                    current_cost = problem.evaluation.cost(is_kept)
-                    decrease = current_cost - evaluation.cost()
+                    current_cost = (
+                        problem.evaluation.cost(is_kept)
+                        + problem.prior_evaluation.cost()
+                    )
+                    decrease = current_cost - (
+                        evaluation.cost() + prior_evaluation.cost()
+                    )
                     predicted = float(
                         np.sum(
                             equations.model_decreases(camera_step, point_steps)[is_kept]
                         )
-                    )
+                    ) + equations.prior_model_decrease(camera_step)
                     is_accepted = (
                         predicted > 0.0 and decrease > self.min_gain_ratio * predicted
                     )
                     if is_accepted:
                         gain = decrease / predicted
                         state = candidate
-                        problem = problem.advanced(context, state, evaluation)
+                        problem = problem.advanced(
+                            context, state, evaluation, prior_evaluation
+                        )
                         damping = max(
                             damping * max(1.0 / 3.0, 1.0 - (2.0 * gain - 1.0) ** 3),
                             _MIN_DAMPING,
@@ -272,6 +291,15 @@ class BundleAdjuster:
             is_used=problem.is_active,
             is_deactivated=is_initially_used & ~problem.is_active,
             residuals=self._residuals(context, state, problem),
+            lever_arm=None if camera_center_priors is None else state.lever_arm,
+            camera_center_residuals=(
+                None
+                if camera_center_priors is None
+                else PriorResiduals(
+                    differences=problem.prior_evaluation.camera_centers.differences,
+                    whitened=problem.prior_evaluation.camera_centers.errors,
+                )
+            ),
         )
 
     def covariances[S: SingleRotation](
@@ -280,17 +308,20 @@ class BundleAdjuster:
         observations: Observations,
         mask: ParameterMask | None = None,
         use_variance_factor: bool = False,
+        *,
+        priors: Priors | None = None,
     ) -> ReconstructionCovariance:
         """
-        Propagate the pixel covariances into the parameters of ``reconstruction``.
+        Propagate the pixel and prior covariances into the parameters of ``reconstruction``.
 
         The covariance of the free parameters is the inverse of the normal matrix
-        ``J̃ᵀ J̃`` of the whitened, robustly corrected observations, linearized at
-        ``reconstruction``, which is usually the result of ``adjust``. When
-        ``mask`` leaves similarity transformations of the scene free (see
-        ``ParameterMask.fixing_gauge``), exactly those directions are removed and
-        the result is the Moore-Penrose inverse: the covariances of the
-        minimum-norm solution.
+        ``J̃ᵀ J̃`` of the whitened, robustly corrected observations and priors,
+        linearized at ``reconstruction``, which is usually the result of
+        ``adjust``. When neither ``mask`` nor ``priors`` remove some similarity
+        transformations of the scene (see ``ParameterMask.fixing_gauge``), exactly
+        those directions are removed and the result is the Moore-Penrose inverse:
+        the covariances of the minimum-norm solution. Priors that determine the
+        similarity give the covariances in their world frame without any gauge.
 
         Parameters
         ----------
@@ -302,12 +333,16 @@ class BundleAdjuster:
             Free parameters; ``None`` frees every parameter.
         use_variance_factor : bool, default False
             Scale the covariances by the a posteriori variance factor
-            ``Σ ρ'(s) s / (2 · O − rank)`` for O used observations, where the rank
-            of the normal matrix is the number of unknowns, tied parameters counting
-            once, less the gauge freedom and the undetermined point directions. ``Σ ρ'(s) s`` is the
-            weighted sum of squares of the reweighted least-squares problem whose
-            normal matrix is inverted, ``2 · cost`` for ``TrivialLoss``; under a
-            robust loss it discounts outliers as their weights do.
+            ``Σ ρ'(s) s / (2 · O + 3 · K − rank)`` for O used observations and K
+            priors, where the rank of the normal matrix is the number of unknowns,
+            tied parameters counting once, less the gauge freedom and the
+            undetermined point directions. ``Σ ρ'(s) s``, over observations and
+            priors with their own losses, is the weighted sum of squares of the
+            reweighted least-squares problem whose normal matrix is inverted,
+            ``2 · cost`` for ``TrivialLoss``; under a robust loss it discounts
+            outliers as their weights do.
+        priors : Priors or None, default None
+            Measurements of camera centers; ``None`` for none.
 
         Raises
         ------
@@ -317,18 +352,20 @@ class BundleAdjuster:
         numpy.linalg.LinAlgError
             If the free parameters are not determined beyond the gauge.
         """
-        mask = self._mask(reconstruction, observations, mask)
+        mask = self._mask(reconstruction, observations, mask, priors)
+        camera_center_priors = None if priors is None else priors.camera_centers
         context = self._context(
-            observations, ParameterLayout.from_mask(mask), is_reduced_system_formed=True
+            observations, mask, camera_center_priors, is_reduced_system_formed=True
         )
         layout = context.layout
-        state = BundleState.from_reconstruction(reconstruction)
+        state = self._state(reconstruction, camera_center_priors)
         every_row = np.arange(observations.count)
         start = context.evaluate(state, every_row)
         problem = ActiveProblem.create(context, state, start.is_valid, start, every_row)
         structure = problem.structure
         estimation = CovarianceEstimation.compute(
-            problem.equations, GaugeFreedom.create(state, layout, structure.points)
+            problem.equations,
+            GaugeFreedom.create(state, layout, structure.points, context.camera_priors),
         )
         factor = 1.0
         if use_variance_factor:
@@ -337,16 +374,22 @@ class BundleAdjuster:
                 + 3 * structure.point_count
                 - estimation.rank_deficiency
             )
-            redundancy = 2 * structure.row_count - rank
+            camera_prior_norms = problem.prior_evaluation.camera_centers.squared_norms
+            redundancy = 2 * structure.row_count + 3 * len(camera_prior_norms) - rank
             if redundancy <= 0:
                 raise ValueError(
                     "Invalid variance factor: the observations have no redundancy."
                 )
             squared_norms = problem.evaluation.squared_norms
-            factor = (
-                float(np.sum(self.loss.weights(squared_norms) * squared_norms))
-                / redundancy
+            weighted_sum = float(
+                np.sum(self.loss.weights(squared_norms) * squared_norms)
+            ) + float(
+                np.sum(
+                    context.camera_priors.loss.weights(camera_prior_norms)
+                    * camera_prior_norms
+                )
             )
+            factor = weighted_sum / redundancy
         point_covariances = np.zeros((reconstruction.point_count, 3, 3))
         point_covariances[layout.free_points] = np.nan
         point_covariances[structure.points] = estimation.points * factor
@@ -370,19 +413,31 @@ class BundleAdjuster:
             intrinsics=intrinsics,
             points=point_covariances,
             camera_parameters=camera[np.ix_(free_positions, free_positions)],
+            lever_arm=(
+                None
+                if layout.lever_arm_offset < 0
+                else camera[
+                    np.ix_(layout.lever_arm_positions, layout.lever_arm_positions)
+                ]
+            ),
             variance_factor=factor,
         )
 
     def _context(
         self,
         observations: Observations,
-        layout: ParameterLayout,
+        mask: ParameterMask,
+        camera_center_priors: CameraCenterPriors | None,
         is_reduced_system_formed: bool | None = None,
     ) -> ProblemContext:
+        is_lever_arm_free = (
+            camera_center_priors is not None
+            and camera_center_priors.is_lever_arm_estimated
+        )
         return ProblemContext(
             observations=observations,
             whitening=observations.whitening_matrices,
-            layout=layout,
+            layout=ParameterLayout.from_mask(mask, is_lever_arm_free),
             loss=self.loss,
             derivative_method=self.derivative_method,
             relative_step=self.relative_step,
@@ -392,6 +447,17 @@ class BundleAdjuster:
                 if is_reduced_system_formed is None
                 else is_reduced_system_formed
             ),
+            camera_priors=CameraPriorTerms.create(camera_center_priors),
+        )
+
+    @staticmethod
+    def _state[S: SingleRotation](
+        reconstruction: Reconstruction[S],
+        camera_center_priors: CameraCenterPriors | None,
+    ) -> BundleState:
+        return BundleState.from_reconstruction(
+            reconstruction,
+            None if camera_center_priors is None else camera_center_priors.lever_arm,
         )
 
     def _schur_solver(self, size: int) -> SchurSolver:
@@ -429,8 +495,11 @@ class BundleAdjuster:
         reconstruction: Reconstruction[S],
         observations: Observations,
         mask: ParameterMask | None,
+        priors: Priors | None,
     ) -> ParameterMask:
         observations.validate_for(reconstruction)
+        if priors is not None:
+            priors.validate_for(reconstruction)
         if mask is None:
             return ParameterMask.create(reconstruction)
         mask.validate_for(reconstruction)

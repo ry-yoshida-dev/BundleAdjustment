@@ -9,6 +9,7 @@ from .bundle_state import BundleState
 from .linearization import Linearization
 from .normal_equations import NormalEquations
 from .observation_evaluation import ObservationEvaluation
+from .prior_evaluation import PriorEvaluation
 from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
 
@@ -16,12 +17,12 @@ from .problem_structure import ProblemStructure
 @dataclass(frozen=True)
 class ActiveProblem:
     """
-    The active observations at one state, with their structure and normal equations.
+    The active observations and the priors at one state, with their structure and normal equations.
 
     One mask of active observations defines the cost, the linear model, and the
     structure alike, so the gain ratio compares like with like. Observations
     whose derivatives are invalid are deactivated before the normal equations are
-    built.
+    built. The priors are always active.
 
     Parameters
     ----------
@@ -31,6 +32,8 @@ class ActiveProblem:
         Sparsity of the active observations.
     evaluation : ObservationEvaluation
         Evaluation of the structure rows at the state.
+    prior_evaluation : PriorEvaluation
+        Evaluation of the priors at the state.
     equations : NormalEquations
         Normal equations at the state.
     """
@@ -38,6 +41,7 @@ class ActiveProblem:
     is_active: BoolArray
     structure: ProblemStructure
     evaluation: ObservationEvaluation
+    prior_evaluation: PriorEvaluation
     equations: NormalEquations
 
     @classmethod
@@ -49,6 +53,7 @@ class ActiveProblem:
         evaluation: ObservationEvaluation,
         evaluation_rows: IntegerArray,
         structure: ProblemStructure | None = None,
+        prior_evaluation: PriorEvaluation | None = None,
     ) -> ActiveProblem:
         """
         Linearize the active observations at ``state``.
@@ -68,6 +73,9 @@ class ActiveProblem:
         structure : ProblemStructure or None, default None
             Structure of exactly the active observations, to reuse; ``None``
             builds it.
+        prior_evaluation : PriorEvaluation or None, default None
+            Evaluation of the priors at ``state``, to reuse; ``None`` evaluates
+            them.
         """
         positions = np.zeros(context.observations.count, dtype=np.int64)
         positions[evaluation_rows] = np.arange(len(evaluation_rows))
@@ -97,23 +105,32 @@ class ActiveProblem:
                 break
             active[structure.rows[~linearization.is_valid]] = False
             structure = None
+        if prior_evaluation is None:
+            prior_evaluation = context.evaluate_priors(state)
+        camera_priors = context.camera_priors.linearize(
+            state, prior_evaluation.camera_centers, context.layout
+        )
         return cls(
             is_active=active,
             structure=structure,
             evaluation=rows_evaluation,
-            equations=NormalEquations.build(linearization, structure, context.layout),
+            prior_evaluation=prior_evaluation,
+            equations=NormalEquations.build(
+                linearization, structure, context.layout, camera_priors
+            ),
         )
 
     @property
     def cost(self) -> float:
-        """Return the robust cost ``0.5 · Σ ρ(s)`` of the active observations."""
-        return self.evaluation.cost()
+        """Return the robust cost ``0.5 · Σ ρ(s)`` of the active observations and the priors."""
+        return self.evaluation.cost() + self.prior_evaluation.cost()
 
     def advanced(
         self,
         context: ProblemContext,
         state: BundleState,
         evaluation: ObservationEvaluation,
+        prior_evaluation: PriorEvaluation,
     ) -> ActiveProblem:
         """
         Return the problem at an accepted state, deactivating newly invalid observations.
@@ -126,12 +143,22 @@ class ActiveProblem:
             Accepted parameters.
         evaluation : ObservationEvaluation
             Evaluation of this problem's structure rows at ``state``.
+        prior_evaluation : PriorEvaluation
+            Evaluation of the priors at ``state``.
         """
         rows = self.structure.rows
         if np.all(evaluation.is_valid):
             return ActiveProblem.create(
-                context, state, self.is_active, evaluation, rows, self.structure
+                context,
+                state,
+                self.is_active,
+                evaluation,
+                rows,
+                self.structure,
+                prior_evaluation,
             )
         is_active = np.array(self.is_active)
         is_active[rows[~evaluation.is_valid]] = False
-        return ActiveProblem.create(context, state, is_active, evaluation, rows)
+        return ActiveProblem.create(
+            context, state, is_active, evaluation, rows, None, prior_evaluation
+        )

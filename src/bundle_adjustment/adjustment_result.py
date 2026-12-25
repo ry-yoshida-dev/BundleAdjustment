@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from array_type import BoolArray, FloatArray
 from rotation import SingleRotation
 
+from .prior_residuals import PriorResiduals
 from .reconstruction import Reconstruction
 from .termination_reason import TerminationReason
 
@@ -20,9 +21,11 @@ class AdjustmentResult[S: SingleRotation]:
         Refined scene.
     initial_cost : float
         Robust cost ``0.5 * Σ ρ(s)`` of the input scene over the observations used
-        at the start.
+        at the start and the priors, each term with its own loss and squared
+        whitened norm ``s``.
     final_cost : float
-        Robust cost of the refined scene over the observations used at the end.
+        Robust cost of the refined scene over the observations used at the end and
+        the priors.
     iteration_count : int
         Number of iterations, accepted or not.
     termination_reason : TerminationReason
@@ -38,6 +41,12 @@ class AdjustmentResult[S: SingleRotation]:
     residuals : FloatArray
         Reprojection errors (projected minus observed pixels) in the refined scene,
         with shape (O, 2), NaN where the projection is invalid.
+    lever_arm : FloatArray or None
+        Lever arm of the camera center priors, refined when estimated, with shape
+        (3,); ``None`` without camera center priors.
+    camera_center_residuals : PriorResiduals or None
+        Residuals ``C + Rᵀ l − C̄`` of the camera center priors in the refined
+        scene; ``None`` without them.
     """
 
     reconstruction: Reconstruction[S]
@@ -48,3 +57,5 @@ class AdjustmentResult[S: SingleRotation]:
     is_used: BoolArray
     is_deactivated: BoolArray
     residuals: FloatArray
+    lever_arm: FloatArray | None
+    camera_center_residuals: PriorResiduals | None

@@ -55,8 +55,12 @@ class Observations:
         if not np.all(np.isfinite(pixels)):
             raise ValueError("Invalid pixels: must be finite.")
         count = len(pixels)
-        image_indices = self._indices(self.image_indices, count, "image indices")
-        point_indices = self._indices(self.point_indices, count, "point indices")
+        image_indices = Reconstruction.index_vector(
+            self.image_indices, count, "image indices"
+        )
+        point_indices = Reconstruction.index_vector(
+            self.point_indices, count, "point indices"
+        )
         covariances = CovarianceMatrices.validated(
             self.covariances, count, 2, "covariances"
         )
@@ -134,17 +138,3 @@ class Observations:
         _ = Reconstruction.index_array(
             self.point_indices, reconstruction.point_count, "point indices"
         )
-
-    @staticmethod
-    def _indices(values: npt.ArrayLike, count: int, name: str) -> IntegerArray:
-        array = np.asarray(values)
-        if array.shape != (count,):
-            raise ValueError(
-                f"Invalid {name}: must have shape ({count},), got shape {array.shape}."
-            )
-        if count > 0 and not np.issubdtype(array.dtype, np.integer):
-            raise ValueError(f"Invalid {name}: must be integers.")
-        indices = np.array(array, dtype=np.int64, copy=True)
-        if np.any(indices < 0):
-            raise ValueError(f"Invalid {name}: must not be negative.")
-        return indices

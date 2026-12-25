@@ -1,4 +1,4 @@
-"""Dense references of the normal equations, built entry by entry from the rows."""
+"""Dense references of the normal equations, built entry by entry from the rows and priors."""
 
 from __future__ import annotations
 
@@ -10,13 +10,16 @@ from rotation import SingleRotation
 
 from bundle_adjustment import (
     BundleAdjuster,
+    CameraCenterPriors,
     Observations,
     ParameterMask,
     Reconstruction,
 )
 from bundle_adjustment.solver import (
+    POSE_PARAMETER_COUNT,
     ActiveProblem,
     BundleState,
+    CameraPriorTerms,
     ParameterLayout,
     ProblemContext,
 )
@@ -27,6 +30,8 @@ from bundle_adjustment.solver.batched import integers
 class DenseProblem:
     """The active problem of a scene and its Jacobian as one dense matrix."""
 
+    context: ProblemContext
+    state: BundleState
     problem: ActiveProblem
     jacobian: FloatArray
     residuals: FloatArray
@@ -42,6 +47,25 @@ class DenseProblem:
     def gradient(self) -> FloatArray:
         """Return the negative gradient −J̃ᵀ ẽ."""
         return -self.jacobian.T @ self.residuals
+
+    def cost(self, camera_step: FloatArray, point_steps: FloatArray) -> float:
+        """
+        Return the robust cost of the active observations and priors after a step.
+
+        Parameters
+        ----------
+        camera_step : FloatArray
+            Step of the reduced camera system, with shape (system size,).
+        point_steps : FloatArray
+            Steps of the eliminated points, with shape (3 · P_e,).
+        """
+        structure = self.problem.structure
+        full_steps = np.zeros_like(self.state.points)
+        full_steps[structure.points] = point_steps.reshape(-1, 3)
+        stepped = self.state.stepped(self.context.layout, camera_step, full_steps)
+        assert stepped is not None
+        observation_cost = self.context.evaluate(stepped, structure.rows).cost()
+        return observation_cost + self.context.evaluate_priors(stepped).cost()
 
     def damped_matrix(self, damping: float) -> FloatArray:
         """Return J̃ᵀ J̃ with the damping of the solver and unit pinned diagonals."""
@@ -74,14 +98,19 @@ def dense_problem[S: SingleRotation](
     reconstruction: Reconstruction[S],
     observations: Observations,
     mask: ParameterMask,
+    camera_center_priors: CameraCenterPriors | None = None,
 ) -> DenseProblem:
     """
     Return J̃ with columns the reduced camera system, then 3 per eliminated point.
 
     Each row's blocks are scattered into place, so the matrix is an independent
-    reference for every product the solver forms blockwise.
+    reference for every product the solver forms blockwise. The rows of the
+    camera center priors follow those of the observations.
     """
-    layout = ParameterLayout.from_mask(mask)
+    is_lever_arm_free = (
+        camera_center_priors is not None and camera_center_priors.is_lever_arm_estimated
+    )
+    layout = ParameterLayout.from_mask(mask, is_lever_arm_free)
     context = ProblemContext(
         observations=observations,
         whitening=observations.whitening_matrices,
@@ -91,8 +120,12 @@ def dense_problem[S: SingleRotation](
         relative_step=adjuster.relative_step,
         chunk_entries=adjuster.chunk_entries,
         is_reduced_system_formed=True,
+        camera_priors=CameraPriorTerms.create(camera_center_priors),
     )
-    state = BundleState.from_reconstruction(reconstruction)
+    state = BundleState.from_reconstruction(
+        reconstruction,
+        None if camera_center_priors is None else camera_center_priors.lever_arm,
+    )
     rows = np.arange(observations.count)
     start = context.evaluate(state, rows)
     problem = ActiveProblem.create(context, state, start.is_valid, start, rows)
@@ -109,10 +142,25 @@ def dense_problem[S: SingleRotation](
     for row, point in enumerate(integers(structure.row_points)):
         columns = size + 3 * point + np.arange(3)
         jacobian[2 * row : 2 * row + 2, columns] = linearization.point_jacobians[row]
+    priors = problem.equations.camera_priors
+    prior_jacobian = np.zeros((3 * len(priors.residuals), jacobian.shape[1]))
+    for index, (row, block) in enumerate(
+        zip(integers(priors.pose_rows), integers(priors.pose_blocks), strict=True)
+    ):
+        columns = POSE_PARAMETER_COUNT * block + np.arange(POSE_PARAMETER_COUNT)
+        prior_jacobian[3 * row : 3 * row + 3, columns] = priors.pose_jacobians[index]
+    for row in range(len(priors.residuals)):
+        prior_jacobian[3 * row : 3 * row + 3, priors.lever_arm_positions] = (
+            priors.lever_arm_jacobians[row]
+        )
     return DenseProblem(
+        context=context,
+        state=state,
         problem=problem,
-        jacobian=jacobian,
-        residuals=linearization.residuals.ravel(),
+        jacobian=np.concatenate([jacobian, prior_jacobian]),
+        residuals=np.concatenate(
+            [linearization.residuals.ravel(), priors.residuals.ravel()]
+        ),
         system_size=size,
         is_pinned=layout.is_pinned,
     )

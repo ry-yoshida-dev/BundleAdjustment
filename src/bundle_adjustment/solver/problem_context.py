@@ -8,15 +8,17 @@ from camera_parameter import DerivativeMethod
 from ..observations import Observations
 from ..robust_loss import RobustLoss
 from .bundle_state import BundleState
+from .camera_prior_terms import CameraPriorTerms
 from .observation_evaluation import ObservationEvaluation
 from .parameter_layout import ParameterLayout
+from .prior_evaluation import PriorEvaluation
 from .problem_structure import ProblemStructure
 
 
 @dataclass(frozen=True)
 class ProblemContext:
     """
-    What stays fixed during one adjustment: observations, blocks, and settings.
+    What stays fixed during one adjustment: observations, priors, blocks, and settings.
 
     Parameters
     ----------
@@ -36,6 +38,8 @@ class ProblemContext:
         Most matrix entries computed at once.
     is_reduced_system_formed : bool
         Whether the reduced camera system is formed explicitly.
+    camera_priors : CameraPriorTerms
+        Camera center priors, possibly none.
     """
 
     observations: Observations
@@ -46,6 +50,7 @@ class ProblemContext:
     relative_step: float
     chunk_entries: int
     is_reduced_system_formed: bool
+    camera_priors: CameraPriorTerms
 
     def evaluate(
         self,
@@ -74,3 +79,7 @@ class ProblemContext:
         return state.evaluate(
             self.observations, rows, intrinsic_rows, self.whitening, self.loss
         )
+
+    def evaluate_priors(self, state: BundleState) -> PriorEvaluation:
+        """Evaluate all priors at ``state``."""
+        return PriorEvaluation(camera_centers=self.camera_priors.evaluate(state))

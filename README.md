@@ -7,8 +7,9 @@
 - **Scene**: intrinsics shared by any number of images, world-to-camera poses in any rotation representation, and world points.
 - **Observations**: pixels of points in images, each with its own covariance. An observation that a step makes invalid, such as a point crossing a camera plane, is deactivated and reported instead of stalling the adjustment (`InvalidObservationPolicy`).
 - **Fixed parameters**: rotations, camera center coordinates, single camera model parameters (such as the skew or a distortion coefficient), and points (such as control points). `ParameterMask.fixing_gauge` removes the similarity freedom of the scene.
+- **Priors** (`Priors`): measured camera centers, such as GNSS fixes (`CameraCenterPriors`), each with a full 3 × 3 covariance and an optional robust loss, and a lever arm (antenna offset in the camera frame) that is known or estimated as one shared unknown. Priors add blocks to the camera matrix before the points are eliminated, so both linear solvers keep their cost, and their whitened and metric residuals are reported (`PriorResiduals`). Once they determine the similarity of the scene, such as three camera centers not on one line, the gauge needs no fixing and the covariances are those of the world frame.
 - **Tied parameters**: groups of camera model parameters of one intrinsic refined as one unknown (`IntrinsicTie`), such as the shared focal length `fx = fy` of COLMAP's `SIMPLE_*` models. Tied parameters share one column of the reduced camera system, whose Jacobian is the sum of theirs, so they stay exactly equal, and their covariances are those of the shared unknown.
-- **Covariances**: first-order covariances of every free parameter, optionally scaled by the a posteriori variance factor. With a free gauge, exactly the free similarity directions are removed (Moore-Penrose inverse).
+- **Covariances**: first-order covariances of every free parameter and the estimated lever arm, including the priors, optionally scaled by the a posteriori variance factor. With a free gauge, exactly the similarity directions that neither the fixed parameters nor the priors determine are removed (Moore-Penrose inverse).
 - **Termination**: Ceres defaults, a relative cost change of 1e-6, a relative step of 1e-8, and a gradient of 1e-10 of its initial value.
 
 | Linear solver | Reduced camera system | Memory | Suited to |
@@ -115,6 +116,27 @@ mask = ParameterMask.fixing_gauge(
     scene,
     fixed_intrinsic_parameters={0: unused},
     tied_intrinsic_parameters={0: [("fx", "fy")]},
+)
+```
+
+With GNSS positions of the images, refine without fixing the gauge; the priors place the scene in their world frame. Here the antenna sits 10 cm above the projection center (y points down in the camera), with horizontal and vertical accuracies of 2 and 5 cm:
+
+```python
+from bundle_adjustment import CameraCenterPriors, PositionMeasurements, Priors
+
+gnss = np.array(eyes) + generator.normal(0.0, 0.02, (4, 3))  # antenna positions
+priors = Priors(
+    camera_centers=CameraCenterPriors(
+        image_indices=np.arange(4),
+        measurements=PositionMeasurements.per_axis(gnss, [0.02, 0.02, 0.05]),
+        lever_arm=np.array([0.0, -0.1, 0.0]),
+    )
+)
+mask = ParameterMask.create(scene, fixed_intrinsic_parameters={0: unused})
+result = adjuster.adjust(scene, observations, mask, priors)
+print(result.camera_center_residuals.root_mean_square)  # metric, per axis
+covariance = adjuster.covariances(
+    result.reconstruction, observations, mask, priors=priors
 )
 ```
 

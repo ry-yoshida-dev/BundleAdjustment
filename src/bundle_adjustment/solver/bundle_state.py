@@ -34,6 +34,8 @@ class BundleState:
         Intrinsic of each image, with shape (N,).
     points : FloatArray
         World points with shape (M, 3).
+    lever_arm : FloatArray
+        Lever arm of the camera center priors in the camera frame, with shape (3,).
     """
 
     rotations: FloatArray
@@ -41,12 +43,23 @@ class BundleState:
     camera_models: tuple[CameraModel, ...]
     intrinsic_indices: IntegerArray
     points: FloatArray
+    lever_arm: FloatArray
 
     @classmethod
     def from_reconstruction[S: SingleRotation](
-        cls, reconstruction: Reconstruction[S]
+        cls, reconstruction: Reconstruction[S], lever_arm: FloatArray | None = None
     ) -> BundleState:
-        """Collect the parameters of ``reconstruction``."""
+        """
+        Collect the parameters of ``reconstruction``.
+
+        Parameters
+        ----------
+        reconstruction : Reconstruction
+            Scene to collect.
+        lever_arm : FloatArray or None, default None
+            Lever arm of the camera center priors, with shape (3,); ``None`` for
+            a zero lever arm, as without priors.
+        """
         return cls(
             rotations=np.stack(
                 [extrinsic.rotation_matrix for extrinsic in reconstruction.extrinsics]
@@ -59,6 +72,11 @@ class BundleState:
             ),
             intrinsic_indices=np.array(reconstruction.intrinsic_indices),
             points=np.array(reconstruction.points),
+            lever_arm=(
+                np.zeros(3, dtype=np.float64)
+                if lever_arm is None
+                else np.array(lever_arm, dtype=np.float64)
+            ),
         )
 
     def camera_points(self, observations: Observations) -> FloatArray:
@@ -192,11 +210,16 @@ class BundleState:
             camera_models=tuple(models),
             intrinsic_indices=self.intrinsic_indices,
             points=self.points + point_step,
+            lever_arm=self.lever_arm + layout.lever_arm_step(camera_step),
         )
 
     def parameter_norm(self) -> float:
-        """Return the norm of camera centers, camera model parameters, and points together."""
-        norms = [np.linalg.norm(self.centers), np.linalg.norm(self.points)]
+        """Return the norm of camera centers, camera model parameters, points, and lever arm together."""
+        norms = [
+            np.linalg.norm(self.centers),
+            np.linalg.norm(self.points),
+            np.linalg.norm(self.lever_arm),
+        ]
         norms.extend(np.linalg.norm(model.parameters) for model in self.camera_models)
         return float(np.linalg.norm(np.array(norms, dtype=np.float64)))
 

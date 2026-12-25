@@ -9,16 +9,25 @@ from rotation import RotationMatrix
 
 from bundle_adjustment import (
     BundleAdjuster,
+    CameraCenterPriors,
     CauchyLoss,
     Observations,
     ParameterMask,
+    PositionMeasurements,
+    Priors,
     Reconstruction,
     RobustLoss,
     TrivialLoss,
 )
 from bundle_adjustment.solver import ParameterLayout
 
-from .conftest import Scene, largest_magnitude, make_scene, perturbed
+from .conftest import (
+    Scene,
+    antenna_positions,
+    largest_magnitude,
+    make_scene,
+    perturbed,
+)
 from .dense_reference import dense_problem
 
 
@@ -28,17 +37,28 @@ def _dense_inverse(
     observations: Observations,
     mask: ParameterMask,
     gauge_dimension: int,
+    camera_center_priors: CameraCenterPriors | None = None,
 ) -> tuple[FloatArray, FloatArray]:
     """
     Return the free camera and point blocks of the dense (pseudo-)inverse of J̃ᵀJ̃.
 
-    The pseudo-inverse drops exactly the ``gauge_dimension`` smallest eigenvalues.
+    The camera block holds the free camera parameters, then the lever arm when it
+    is estimated. The pseudo-inverse drops exactly the ``gauge_dimension``
+    smallest eigenvalues.
     """
-    dense = dense_problem(adjuster, reconstruction, observations, mask)
-    layout = ParameterLayout.from_mask(mask)
+    dense = dense_problem(
+        adjuster, reconstruction, observations, mask, camera_center_priors
+    )
+    layout = dense.context.layout
     size = dense.system_size
     point_columns = 3 * dense.problem.structure.point_count
-    columns = np.concatenate([layout.free_positions, size + np.arange(point_columns)])
+    columns = np.concatenate(
+        [
+            layout.free_positions,
+            layout.lever_arm_positions,
+            size + np.arange(point_columns),
+        ]
+    )
     jacobian = dense.jacobian[:, columns]
     scales = 1.0 / np.linalg.norm(jacobian, axis=0)
     values, vectors = np.linalg.eigh((jacobian * scales).T @ (jacobian * scales))
@@ -52,7 +72,7 @@ def _dense_inverse(
         inverse = projector @ inverse @ projector
     else:
         inverse = scales[:, np.newaxis] * scaled_inverse * scales
-    count = layout.camera_parameter_count
+    count = layout.camera_parameter_count + len(layout.lever_arm_positions)
     point_count = (len(columns) - count) // 3
     points = np.stack(
         [
@@ -240,3 +260,117 @@ class TestCovariances:
         assert np.all(np.isnan(covariance.points[:1]))
         np.testing.assert_array_equal(covariance.points[1:2], 0.0)
         assert np.all(np.isfinite(covariance.points[2:]))
+
+
+class TestCovariancesWithPriors:
+    @staticmethod
+    def _priors(
+        scene: Scene, images: list[int], is_lever_arm_estimated: bool
+    ) -> CameraCenterPriors:
+        lever_arm = np.array([0.1, -0.2, 0.05])
+        measured = antenna_positions(scene.truth, lever_arm)[images]
+        return CameraCenterPriors(
+            image_indices=np.array(images),
+            measurements=PositionMeasurements(
+                positions=measured + 0.01,
+                covariances=np.array(
+                    [[4e-4, 1e-4, 0.0], [1e-4, 9e-4, 0.0], [0.0, 0.0, 2.5e-3]]
+                ),
+            ),
+            lever_arm=lever_arm,
+            is_lever_arm_estimated=is_lever_arm_estimated,
+            loss=CauchyLoss(scale=2.8),
+        )
+
+    @pytest.mark.parametrize(
+        "is_lever_arm_estimated", [False, True], ids=["fixed", "estimated"]
+    )
+    def test_priors_determine_the_gauge(self, is_lever_arm_estimated: bool) -> None:
+        """With priors on every image and no fixed gauge, the dense inverse needs no gauge."""
+        scene = make_scene(image_count=8, point_count=30, seed=11, target_spread=1.0)
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[1])
+        priors = self._priors(scene, list(range(8)), is_lever_arm_estimated)
+        adjuster = BundleAdjuster()
+        camera, points = _dense_inverse(
+            adjuster, scene.truth, scene.observations, mask, 0, priors
+        )
+        covariance = adjuster.covariances(
+            scene.truth, scene.observations, mask, priors=Priors(camera_centers=priors)
+        )
+        count = len(covariance.camera_parameters)
+        np.testing.assert_allclose(
+            covariance.camera_parameters,
+            camera[:count, :count],
+            rtol=1e-6,
+            atol=1e-8 * largest_magnitude(camera),
+        )
+        np.testing.assert_allclose(
+            covariance.points, points, rtol=1e-6, atol=1e-8 * largest_magnitude(points)
+        )
+        if is_lever_arm_estimated:
+            assert covariance.lever_arm is not None
+            np.testing.assert_allclose(
+                covariance.lever_arm, camera[count:, count:], rtol=1e-6
+            )
+        else:
+            assert covariance.lever_arm is None
+
+    def test_two_priors_leave_the_rotation_about_their_line(self) -> None:
+        """Two camera centers fix all but the rotation about their line: one direction removed."""
+        scene = make_scene(image_count=8, point_count=30, seed=12)
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
+        priors = self._priors(scene, [1, 5], is_lever_arm_estimated=False)
+        adjuster = BundleAdjuster()
+        camera, points = _dense_inverse(
+            adjuster, scene.truth, scene.observations, mask, 1, priors
+        )
+        covariance = adjuster.covariances(
+            scene.truth, scene.observations, mask, priors=Priors(camera_centers=priors)
+        )
+        np.testing.assert_allclose(
+            covariance.camera_parameters,
+            camera,
+            rtol=1e-5,
+            atol=1e-7 * largest_magnitude(camera),
+        )
+        np.testing.assert_allclose(
+            covariance.points, points, rtol=1e-5, atol=1e-7 * largest_magnitude(points)
+        )
+
+    def test_variance_factor_counts_the_priors(self) -> None:
+        """The factor is Σ ρ'(s) s over observations and priors over 2 O + 3 K − rank."""
+        scene = make_scene(image_count=8, point_count=30, seed=13, target_spread=1.0)
+        generator = np.random.default_rng(14)
+        observations = Observations.isotropic(
+            scene.observations.image_indices,
+            scene.observations.point_indices,
+            scene.observations.pixels
+            + generator.normal(0.0, 1.0, (scene.observations.count, 2)),
+        )
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
+        priors = self._priors(scene, list(range(8)), is_lever_arm_estimated=True)
+        adjuster = BundleAdjuster()
+        result = adjuster.adjust(
+            scene.truth, observations, mask, priors=Priors(camera_centers=priors)
+        )
+        assert result.lever_arm is not None
+        covariance = adjuster.covariances(
+            result.reconstruction,
+            observations,
+            mask,
+            priors=Priors(camera_centers=priors).with_lever_arm(result.lever_arm),
+            use_variance_factor=True,
+        )
+        residuals = result.residuals
+        prior_residuals = result.camera_center_residuals
+        assert prior_residuals is not None
+        prior_norms = prior_residuals.squared_norms
+        weighted = float(np.sum(residuals**2)) + float(
+            np.sum(priors.loss.weights(prior_norms) * prior_norms)
+        )
+        layout = ParameterLayout.from_mask(mask, is_lever_arm_free=True)
+        rank = layout.camera_unknown_count + 3 * scene.truth.point_count
+        redundancy = 2 * observations.count + 3 * priors.count - rank
+        assert covariance.variance_factor == pytest.approx(
+            weighted / redundancy, rel=1e-6
+        )

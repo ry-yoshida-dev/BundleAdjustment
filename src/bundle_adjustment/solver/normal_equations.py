@@ -7,6 +7,7 @@ from array_type import FloatArray
 
 from .batched import apply, transposed
 from .block_group import BlockGroup
+from .camera_prior_equations import CameraPriorEquations
 from .linearization import Linearization
 from .parameter_layout import ParameterLayout
 from .problem_structure import ProblemStructure
@@ -21,10 +22,12 @@ class NormalEquations:
     Gauss-Newton normal equations of a linearization, in block form.
 
     With the camera matrix U, the point matrices V_j, and the couplings W, the
-    normal matrix is ``[[U, W], [Wᵀ, V]]``. U is kept as its nonzero blocks, V as
-    one 3 × 3 block per eliminated point, and W as the couplings F of the items,
-    one per point and camera parameter block, so that every product later costs
-    work proportional to the observations.
+    normal matrix is ``[[U, W], [Wᵀ, V]]``. U is kept as the nonzero blocks of the
+    observations and the blocks of the camera center priors, V as one 3 × 3 block
+    per eliminated point, and W as the couplings F of the items, one per point and
+    camera parameter block, so that every product later costs work proportional
+    to the observations and priors. The gradient and the diagonal of U include
+    the priors.
 
     Parameters
     ----------
@@ -46,6 +49,8 @@ class NormalEquations:
         Negative gradients of the eliminated points, with shape (P_e, 3).
     couplings : tuple[FloatArray, ...]
         Coupling F of each item of each block group, with shape (I_g, w_g, 3).
+    camera_priors : CameraPriorEquations
+        Blocks of U, gradient, and linear model of the camera center priors.
     """
 
     structure: ProblemStructure
@@ -57,6 +62,7 @@ class NormalEquations:
     point_matrices: FloatArray
     point_gradients: FloatArray
     couplings: tuple[FloatArray, ...]
+    camera_priors: CameraPriorEquations
 
     @classmethod
     def build(
@@ -64,8 +70,9 @@ class NormalEquations:
         linearization: Linearization,
         structure: ProblemStructure,
         layout: ParameterLayout,
+        camera_priors: CameraPriorEquations,
     ) -> NormalEquations:
-        """Accumulate the normal equations of ``linearization``."""
+        """Accumulate the normal equations of ``linearization`` and the priors."""
         residuals = linearization.residuals
         point_jacobians = linearization.point_jacobians
         eliminated = structure.eliminated_count
@@ -106,6 +113,8 @@ class NormalEquations:
                     np.diagonal(blocks, axis1=1, axis2=2)
                 )
             normal_blocks.append(blocks)
+        camera_priors.accumulate_gradient(camera_gradient)
+        camera_priors.accumulate_diagonal(camera_diagonal)
         transposed_points = transposed(point_jacobians)
         return cls(
             structure=structure,
@@ -121,6 +130,7 @@ class NormalEquations:
                 -apply(transposed_points, residuals[:eliminated])
             ),
             couplings=tuple(couplings),
+            camera_priors=camera_priors,
         )
 
     def gradient_max_norm(self) -> float:
@@ -151,6 +161,17 @@ class NormalEquations:
             _MIN_DIAGONAL,
             _MAX_DIAGONAL,
         )
+
+    def prior_model_decrease(self, camera_step: FloatArray) -> float:
+        """
+        Return the priors' decrease of the undamped linear model.
+
+        Parameters
+        ----------
+        camera_step : FloatArray
+            Step of the reduced camera system, with shape (system size,).
+        """
+        return self.camera_priors.model_decrease(camera_step)
 
     def model_decreases(
         self, camera_step: FloatArray, point_steps: FloatArray
