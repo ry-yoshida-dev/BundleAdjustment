@@ -27,4 +27,4 @@ Pytest suite for the `bundle_adjustment` package. Scenes have pinhole and radial
 | [test_intrinsic_ties.py](test_intrinsic_ties.py) | Tied intrinsic parameters against the untied problem with columns summed: Jacobians, adjustment, stationarity, covariances, variance factor, and validation |
 | [test_parameter_mask.py](test_parameter_mask.py) | Masks by name and index, gauge fixing, and validation |
 | [test_robust_losses.py](test_robust_losses.py) | First and second derivatives, behavior near zero, validation, and the corrector of Ceres in two and three dimensions |
-| [test_reconstruction.py](test_reconstruction.py) | Reconstructions and observations: counts, whitening, and validation |
+| [test_reconstruction.py](test_reconstruction.py) | Reconstructions and observations: counts, whitening, similarity transforms that keep every pixel, and validation |

@@ -199,38 +199,12 @@ def transformed(
     scale: float,
     translation: FloatArray,
 ) -> Reconstruction[RotationMatrix]:
-    """
-    Return the scene moved by the similarity ``X ↦ s Q X + t``, which keeps every pixel.
-
-    Points and camera centers move by the similarity and rotations become ``R Qᵀ``.
-    """
+    """Return the scene moved by the similarity ``X ↦ s Q X + t`` with Q = exp([ω]×)."""
     rotation = cast(
         FloatArray,
         RotationVectors(value=rotation_vector[np.newaxis]).rotation_matrix[0],
     )
-    rotations = (
-        np.stack([extrinsic.rotation_matrix for extrinsic in reconstruction.extrinsics])
-        @ rotation.T
-    )
-    centers = (
-        scale
-        * np.stack([extrinsic.camera_center for extrinsic in reconstruction.extrinsics])
-        @ rotation.T
-        + translation
-    )
-    translations = -(rotations @ centers[:, :, np.newaxis])
-    matrices = np.concatenate([rotations, translations], axis=2)
-    return Reconstruction(
-        intrinsics=reconstruction.intrinsics,
-        extrinsics=[
-            SingleExtrinsic.from_matrix(
-                cast(FloatArray, matrices[index]), RotationMatrix, RIGHT
-            )
-            for index in range(reconstruction.image_count)
-        ],
-        intrinsic_indices=reconstruction.intrinsic_indices,
-        points=scale * reconstruction.points @ rotation.T + translation,
-    )
+    return reconstruction.transformed(rotation, scale, translation)
 
 
 def camera_centers(reconstruction: Reconstruction[RotationMatrix]) -> FloatArray:

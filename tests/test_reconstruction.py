@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import numpy as np
 import pytest
+from array_type import FloatArray
 from camera_parameter import CoordinateHandedness, SingleExtrinsic
 from handedness_rotation import HandednessMismatchError
-from rotation import RotationMatrix
+from rotation import RotationMatrix, RotationVectors
 
 from bundle_adjustment import Observations, Reconstruction
+from bundle_adjustment.solver import BundleState
 
 from .conftest import Scene
 
@@ -61,6 +65,33 @@ class TestReconstruction:
                 intrinsic_indices=np.array([0, 1]),
                 points=scene.truth.points,
             )
+
+    def test_transformed_keeps_every_pixel(self, scene: Scene) -> None:
+        rotation = cast(
+            FloatArray,
+            RotationVectors(value=np.array([[0.4, -1.2, 2.5]])).rotation_matrix[0],
+        )
+        translation = np.array([5e5, 4e6, 50.0])
+        moved = scene.truth.transformed(rotation, 2.5, translation)
+        pixels, is_valid = BundleState.from_reconstruction(scene.truth).project(
+            scene.observations
+        )
+        moved_pixels, is_moved_valid = BundleState.from_reconstruction(
+            moved, origin=translation
+        ).project(scene.observations)
+        np.testing.assert_array_equal(is_moved_valid, is_valid)
+        np.testing.assert_allclose(moved_pixels, pixels, atol=1e-6)
+        np.testing.assert_allclose(
+            moved.points, 2.5 * scene.truth.points @ rotation.T + translation
+        )
+
+    def test_transformed_rejects_invalid_similarities(self, scene: Scene) -> None:
+        with pytest.raises(ValueError, match="rotation"):
+            _ = scene.truth.transformed(-np.eye(3), 1.0, np.zeros(3))
+        with pytest.raises(ValueError, match="scale"):
+            _ = scene.truth.transformed(np.eye(3), 0.0, np.zeros(3))
+        with pytest.raises(ValueError, match="translation"):
+            _ = scene.truth.transformed(np.eye(3), 1.0, np.zeros(2))
 
 
 class TestObservations:

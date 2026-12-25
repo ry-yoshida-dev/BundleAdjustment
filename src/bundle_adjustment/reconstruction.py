@@ -186,3 +186,64 @@ class Reconstruction[S: SingleRotation]:
             ],
             extrinsic=self.extrinsics[image_index],
         )
+
+    def transformed(
+        self, rotation: FloatArray, scale: float, translation: FloatArray
+    ) -> Reconstruction[S]:
+        """
+        Return the scene moved by the similarity ``X ↦ s Q X + t``, which keeps every pixel.
+
+        Points and camera centers move by the similarity, and world-to-camera
+        rotations become ``R Qᵀ``, each in its own representation. A
+        similarity from the scene to the frame of the priors, such as the one
+        that Georeferencing estimates from camera centers and markers, aligns the
+        start of an adjustment with them.
+
+        Parameters
+        ----------
+        rotation : FloatArray
+            Rotation matrix Q with shape (3, 3).
+        scale : float
+            Positive scale s.
+        translation : FloatArray
+            Translation t with shape (3,).
+
+        Raises
+        ------
+        ValueError
+            If Q is not a rotation matrix, s is not positive and finite, or t is
+            not finite with shape (3,).
+        """
+        matrix = np.asarray(rotation, dtype=np.float64)
+        shift = np.asarray(translation, dtype=np.float64)
+        if (
+            matrix.shape != (3, 3)
+            or not np.all(np.isfinite(matrix))
+            or not np.allclose(matrix @ matrix.T, np.eye(3), atol=1e-9)
+            or float(cast(np.float64, np.linalg.det(matrix))) <= 0.0
+        ):
+            raise ValueError("Invalid rotation: must be a 3 × 3 rotation matrix.")
+        if not (np.isfinite(scale) and scale > 0.0):
+            raise ValueError(
+                f"Invalid scale: must be positive and finite, got {scale}."
+            )
+        if shift.shape != (3,) or not np.all(np.isfinite(shift)):
+            raise ValueError("Invalid translation: must be finite with shape (3,).")
+        extrinsics: list[SingleExtrinsic[S]] = []
+        for extrinsic in self.extrinsics:
+            rotated = extrinsic.rotation_matrix @ matrix.T
+            center = scale * matrix @ extrinsic.camera_center + shift
+            pose = np.concatenate([rotated, -(rotated @ center)[:, np.newaxis]], axis=1)
+            extrinsics.append(
+                SingleExtrinsic.from_matrix(
+                    pose,
+                    type(extrinsic.rotation.rotation),
+                    extrinsic.coordinate_handedness,
+                )
+            )
+        return Reconstruction(
+            intrinsics=self.intrinsics,
+            extrinsics=extrinsics,
+            intrinsic_indices=self.intrinsic_indices,
+            points=scale * self.points @ matrix.T + shift,
+        )

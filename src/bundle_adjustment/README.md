@@ -8,7 +8,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 
 | Component | Description |
 |---|---|
-| [reconstruction.py](reconstruction.py) | `Reconstruction`: shared intrinsics, per-image poses, and points |
+| [reconstruction.py](reconstruction.py) | `Reconstruction`: shared intrinsics, per-image poses, and points, moved by a similarity with `transformed` |
 | [observations.py](observations.py) | `Observations`: observed pixels of points in images, with pixel covariances |
 | [covariance_matrices.py](covariance_matrices.py) | `CovarianceMatrices`: validation and whitening of measurement covariances |
 | [priors.py](priors.py) | `Priors`: external measurements that the adjustment fits besides the pixels |
