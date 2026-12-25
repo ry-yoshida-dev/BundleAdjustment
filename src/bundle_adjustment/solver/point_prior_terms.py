@@ -9,7 +9,9 @@ from ..control_points import ControlPoints
 from ..robust_loss import RobustLoss
 from ..robust_losses import TrivialLoss
 from .bundle_state import BundleState
+from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
 from .point_prior_equations import PointPriorEquations
+from .prior_row_equations import PriorRowEquations
 from .problem_structure import ProblemStructure
 from .residual_evaluation import ResidualEvaluation
 from .robust_correction import RobustCorrection
@@ -103,7 +105,8 @@ class PointPriorTerms:
         Return the whitened, robustly corrected linearization of the control points on eliminated points.
 
         Control points whose point is fixed or has no active observation are left
-        out: their residuals do not change.
+        out: their residuals do not change. Those on system points are in
+        ``system_rows``.
 
         Parameters
         ----------
@@ -120,4 +123,32 @@ class PointPriorTerms:
             points=points,
             jacobians=correction.matrices @ self.whitening[is_eliminated],
             residuals=correction.residuals,
+        )
+
+    def system_rows(
+        self, evaluation: ResidualEvaluation, layout: ParameterLayout
+    ) -> PriorRowEquations:
+        """
+        Return the whitened, robustly corrected linearization of the control points on system points.
+
+        Parameters
+        ----------
+        evaluation : ResidualEvaluation
+            Evaluation of the control points at the state.
+        layout : ParameterLayout
+            Auxiliary blocks of the system points.
+        """
+        blocks = layout.point_blocks[self.point_indices]
+        rows = np.flatnonzero(np.greater_equal(blocks, 0))
+        correction = RobustCorrection.compute(evaluation.errors[rows], self.loss)
+        empty = np.zeros(0, dtype=np.int64)
+        return PriorRowEquations.create(
+            residuals=correction.residuals,
+            pose_rows=empty,
+            pose_blocks=empty,
+            pose_jacobians=np.zeros((0, 3, POSE_PARAMETER_COUNT), dtype=np.float64),
+            auxiliary_rows=np.arange(len(rows), dtype=np.int64),
+            auxiliary_blocks=blocks[rows],
+            auxiliary_jacobians=correction.matrices @ self.whitening[rows],
+            auxiliary_offset=layout.auxiliary_offset,
         )

@@ -226,7 +226,8 @@ class BundleState:
         camera_step : FloatArray
             Step of the reduced camera system, with shape (layout.system_size,).
         point_step : FloatArray
-            Step of the points, with shape (M, 3); fixed points must have zeros.
+            Step of the eliminated points, with shape (M, 3); the others must
+            have zeros. System points take their steps from ``camera_step``.
         """
         pose_step = layout.pose_steps(camera_step)
         increments = RotationVectors(value=pose_step[:, :3]).rotation_matrix
@@ -239,12 +240,16 @@ class BundleState:
             if not np.all(model.parameter_validity(parameters)):
                 return None
             models.append(model.with_parameters(parameters))
+        points = self.points + point_step
+        points[layout.system_points] += layout.auxiliary_steps(
+            camera_step, layout.system_point_blocks
+        )
         return BundleState(
             rotations=increments @ self.rotations,
             centers=self.centers + pose_step[:, 3:],
             camera_models=tuple(models),
             intrinsic_indices=self.intrinsic_indices,
-            points=self.points + point_step,
+            points=points,
             lever_arms=self.lever_arms
             + layout.auxiliary_steps(camera_step, layout.lever_arm_blocks),
             biases=self.biases

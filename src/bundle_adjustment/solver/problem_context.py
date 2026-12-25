@@ -15,6 +15,7 @@ from .parameter_layout import ParameterLayout
 from .point_prior_terms import PointPriorTerms
 from .prior_evaluation import PriorEvaluation
 from .problem_structure import ProblemStructure
+from .scale_bar_terms import ScaleBarTerms
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,8 @@ class ProblemContext:
         Weighted control points, possibly none.
     orientation_priors : OrientationPriorTerms
         Camera orientation priors, possibly none.
+    scale_bars : ScaleBarTerms
+        Scale bars, possibly none.
     """
 
     observations: Observations
@@ -59,6 +62,7 @@ class ProblemContext:
     camera_priors: CameraPriorTerms
     point_priors: PointPriorTerms
     orientation_priors: OrientationPriorTerms
+    scale_bars: ScaleBarTerms
 
     def evaluate(
         self,
@@ -94,4 +98,5 @@ class ProblemContext:
             camera_centers=self.camera_priors.evaluate(state),
             points=self.point_priors.evaluate(state),
             orientations=self.orientation_priors.evaluate(state),
+            scale_bars=self.scale_bars.evaluate(state),
         )

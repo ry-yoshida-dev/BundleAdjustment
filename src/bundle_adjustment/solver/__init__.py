@@ -23,6 +23,7 @@ from .problem_structure import ProblemStructure
 from .ray_triangulation import RayTriangulation
 from .residual_evaluation import ResidualEvaluation
 from .robust_correction import RobustCorrection
+from .scale_bar_terms import ScaleBarTerms
 from .schur_solver import SchurSolver
 
 __all__ = [
@@ -49,5 +50,6 @@ __all__ = [
     "RayTriangulation",
     "ResidualEvaluation",
     "RobustCorrection",
+    "ScaleBarTerms",
     "SchurSolver",
 ]

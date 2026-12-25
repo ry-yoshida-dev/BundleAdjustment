@@ -20,6 +20,7 @@ from .reconstruction import Reconstruction
 from .reconstruction_covariance import ReconstructionCovariance
 from .robust_loss import RobustLoss
 from .robust_losses import CauchyLoss, HuberLoss, ScaledLoss, SoftL1Loss, TrivialLoss
+from .scale_bars import ScaleBars
 from .termination_reason import TerminationReason
 
 __all__ = [
@@ -46,6 +47,7 @@ __all__ = [
     "Reconstruction",
     "ReconstructionCovariance",
     "RobustLoss",
+    "ScaleBars",
     "ScaledLoss",
     "SoftL1Loss",
     "TerminationReason",

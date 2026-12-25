@@ -28,8 +28,10 @@ class ParameterLayout:
     parameter, except that tied parameters share one (``IntrinsicParameterization``). Pose blocks come first in
     image order, then intrinsic blocks grouped by width, narrowest first, so that
     blocks of one width share arrays without padding, then the auxiliary blocks of
-    three parameters that no observation touches: the estimated lever arms of the
-    camera center priors, then their biases. The fixed entries of a posed
+    three parameters: the estimated lever arms of the camera center priors, then
+    their biases, which no observation touches, then the system points, free
+    points that priors couple to other points, such as the endpoints of scale
+    bars, and that are therefore not eliminated. The fixed entries of a posed
     image's block are pinned: their Jacobian columns are zero and their diagonal
     one, so their step is exactly zero.
 
@@ -58,6 +60,9 @@ class ParameterLayout:
         Auxiliary block of each lever arm, −1 for fixed ones, with shape (L,).
     bias_blocks : IntegerArray
         Auxiliary block of each bias of the camera center priors, with shape (B,).
+    system_points : IntegerArray
+        Free points estimated in the system rather than eliminated, ascending,
+        with shape (Q,).
     system_size : int
         Size of the reduced camera system.
     """
@@ -71,6 +76,7 @@ class ParameterLayout:
     auxiliary_offset: int
     lever_arm_blocks: IntegerArray
     bias_blocks: IntegerArray
+    system_points: IntegerArray
     system_size: int
 
     @classmethod
@@ -79,6 +85,7 @@ class ParameterLayout:
         mask: ParameterMask,
         is_lever_arm_free: BoolArray | None = None,
         bias_count: int = 0,
+        coupled_points: IntegerArray | None = None,
     ) -> ParameterLayout:
         """
         Create the layout of the free parameters of ``mask``.
@@ -92,6 +99,9 @@ class ParameterLayout:
             shape (L,); ``None`` for no lever arms.
         bias_count : int, default 0
             Number B of biases of the camera center priors, all refined.
+        coupled_points : IntegerArray or None, default None
+            Points that priors couple to other points, such as the endpoints of
+            scale bars; the free ones become system points. ``None`` for none.
         """
         pose_free = np.concatenate(
             [np.repeat(mask.rotations[:, np.newaxis], 3, axis=1), mask.centers],
@@ -125,8 +135,14 @@ class ParameterLayout:
         )
         lever_count = int(np.count_nonzero(is_free))
         bias_blocks = np.arange(lever_count, lever_count + bias_count, dtype=np.int64)
+        coupled = np.unique(
+            np.zeros(0, dtype=np.int64) if coupled_points is None else coupled_points
+        )
+        system_points = coupled[mask.points[coupled]].astype(np.int64)
         auxiliary_offset = offset
-        offset += AUXILIARY_BLOCK_WIDTH * (lever_count + bias_count)
+        offset += AUXILIARY_BLOCK_WIDTH * (
+            lever_count + bias_count + len(system_points)
+        )
         return cls(
             pose_free=pose_free,
             intrinsic_parameterizations=parameterizations,
@@ -137,6 +153,7 @@ class ParameterLayout:
             auxiliary_offset=auxiliary_offset,
             lever_arm_blocks=lever_arm_blocks,
             bias_blocks=bias_blocks,
+            system_points=system_points,
             system_size=offset,
         )
 
@@ -205,6 +222,31 @@ class ParameterLayout:
             + AUXILIARY_BLOCK_WIDTH * np.arange(self.auxiliary_count)[:, np.newaxis]
             + np.arange(AUXILIARY_BLOCK_WIDTH)
         ).astype(np.int64)
+
+    @property
+    def system_point_blocks(self) -> IntegerArray:
+        """Return the auxiliary block of each system point, with shape (Q,)."""
+        count = len(self.system_points)
+        return np.arange(
+            self.auxiliary_count - count, self.auxiliary_count, dtype=np.int64
+        )
+
+    @cached_property
+    def point_blocks(self) -> IntegerArray:
+        """Return the auxiliary block of each point, −1 for the others, (M,)."""
+        blocks = np.full(len(self.free_points), -1, dtype=np.int64)
+        blocks[self.system_points] = self.system_point_blocks
+        return blocks
+
+    @cached_property
+    def eliminated_points(self) -> BoolArray:
+        """Return whether each point is free and not a system point, with shape (M,)."""
+        return self.free_points & (self.point_blocks < 0)
+
+    @property
+    def parameter_auxiliary_count(self) -> int:
+        """Return the number of auxiliary blocks that are not system points."""
+        return self.auxiliary_count - len(self.system_points)
 
     @property
     def lever_arm_count(self) -> int:

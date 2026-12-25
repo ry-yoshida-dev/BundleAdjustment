@@ -146,10 +146,15 @@ class CameraPriorTerms:
         Returns
         -------
         FloatArray
-            Rows with shape (3 · K, 7 + 3 · A).
+            Rows with shape (3 · K, 7 + 3 · A_p), A_p the auxiliary blocks that
+            are not system points.
         """
         rows = np.zeros(
-            (self.count, 3, 7 + AUXILIARY_BLOCK_WIDTH * layout.auxiliary_count),
+            (
+                self.count,
+                3,
+                7 + AUXILIARY_BLOCK_WIDTH * layout.parameter_auxiliary_count,
+            ),
             dtype=np.float64,
         )
         rows[:, :, :7] = (

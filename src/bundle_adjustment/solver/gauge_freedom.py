@@ -31,7 +31,8 @@ class GaugeFreedom:
     ``ω × X + τ + σ X``, and no intrinsic. Priors may compensate a similarity
     by auxiliary parameters, such as the forward lever arm compensating the
     scale when all optical axes meet, so the auxiliary parameters join the seven
-    generators as unknown columns. The combinations that move no fixed parameter
+    generators as unknown columns; system points are points and move with the
+    generators. Scale bars constrain only the scale. The combinations that move no fixed parameter
     and change no prior residual remain free and span the null space of the
     normal matrix that the gauge causes: seven dimensions when nothing constrains
     the scene, none when the gauge is fixed or the priors determine it, such as
@@ -53,7 +54,8 @@ class GaugeFreedom:
     point_basis : FloatArray
         Part of each free direction at each eliminated point, (P_e, 3, d).
     is_auxiliary_determined : BoolArray
-        Whether no free direction moves each auxiliary block, with shape (A,).
+        Whether no free direction moves each auxiliary block that is not a
+        system point, with shape (A_p,).
     """
 
     camera_basis: FloatArray
@@ -81,13 +83,13 @@ class GaugeFreedom:
             Eliminated points and observed fixed points.
         context : ProblemContext
             Priors, whose residuals the free directions keep: weighted control
-            points where their points are eliminated, and the priors on camera
-            parameters.
+            points where their points are eliminated or system points, the
+            priors on camera parameters, and the scale bars.
         """
         points = structure.points
         pose_generators = cls._pose_generators(state)
         point_generators = cls._point_generators(state.points)
-        auxiliary_count = layout.auxiliary_count
+        auxiliary_count = layout.parameter_auxiliary_count
         width = _SIMILARITY_DIMENSION + AUXILIARY_BLOCK_WIDTH * auxiliary_count
         similarity_rows = np.concatenate(
             [
@@ -96,7 +98,10 @@ class GaugeFreedom:
                     -1, _SIMILARITY_DIMENSION
                 ),
                 point_generators[
-                    np.intersect1d(context.point_priors.point_indices, points)
+                    np.intersect1d(
+                        context.point_priors.point_indices,
+                        np.union1d(points, layout.system_points),
+                    )
                 ].reshape(-1, _SIMILARITY_DIMENSION),
             ]
         )
@@ -105,6 +110,7 @@ class GaugeFreedom:
                 np.pad(similarity_rows, ((0, 0), (0, width - _SIMILARITY_DIMENSION))),
                 context.camera_priors.gauge_rows(state, pose_generators, layout),
                 context.orientation_priors.gauge_rows(state, pose_generators, layout),
+                context.scale_bars.gauge_rows(state, point_generators, layout),
             ]
         )
         generator_norms = np.sqrt(
@@ -139,9 +145,13 @@ class GaugeFreedom:
         camera_basis[: layout.pose_size] = pose_basis[layout.posed_images].reshape(
             layout.pose_size, dimension
         )
-        camera_basis[layout.auxiliary_positions.ravel()] = null_space[
+        auxiliary_positions = layout.auxiliary_positions
+        camera_basis[auxiliary_positions[:auxiliary_count].ravel()] = null_space[
             _SIMILARITY_DIMENSION:
         ]
+        camera_basis[auxiliary_positions[auxiliary_count:].ravel()] = (
+            point_generators[layout.system_points] @ similarity
+        ).reshape(AUXILIARY_BLOCK_WIDTH * len(layout.system_points), dimension)
         return cls(
             camera_basis=camera_basis,
             point_basis=point_generators[points] @ similarity,

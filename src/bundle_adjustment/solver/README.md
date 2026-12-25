@@ -8,9 +8,9 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 
 | Component | Description |
 |---|---|
-| [parameter_layout.py](parameter_layout.py) | `ParameterLayout`: pose, intrinsic, and auxiliary (lever arm and bias) blocks of the reduced camera system |
+| [parameter_layout.py](parameter_layout.py) | `ParameterLayout`: pose, intrinsic, and auxiliary (lever arm, bias, and system point) blocks of the reduced camera system |
 | [intrinsic_parameterization.py](intrinsic_parameterization.py) | `IntrinsicParameterization`: columns of one intrinsic's block, with tied parameters summed into one |
-| [problem_structure.py](problem_structure.py) | `ProblemStructure`: rows sorted by point, block groups, and block pairs, found once |
+| [problem_structure.py](problem_structure.py) | `ProblemStructure`: rows sorted by eliminated point, block groups, and block pairs, found once |
 | [block_group.py](block_group.py) | `BlockGroup`: blocks of one width, the observations that touch them, and their items |
 | [block_pair.py](block_pair.py) | `BlockPair`: nonzero blocks between two groups in U and in the Schur complement |
 | [keyed_sum.py](keyed_sum.py) | `KeyedSum`: precomputed sums of rows by key as sparse products |
@@ -26,8 +26,9 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 | [point_prior_equations.py](point_prior_equations.py) | `PointPriorEquations`: point blocks and gradients that the weighted control points add before elimination |
 | [constrained_scene.py](constrained_scene.py) | `ConstrainedScene`: scene, mask, and excluded observations after applying the control point roles |
 | [orientation_prior_terms.py](orientation_prior_terms.py) | `OrientationPriorTerms`: camera orientation priors evaluated and linearized with the inverse left Jacobian of SO(3) |
+| [scale_bar_terms.py](scale_bar_terms.py) | `ScaleBarTerms`: scale bars evaluated and linearized on the system points of their endpoints |
 | [ray_triangulation.py](ray_triangulation.py) | `RayTriangulation`: world rays of observed pixels, their linear triangulation, and triangulation angles |
-| [residual_evaluation.py](residual_evaluation.py) | `ResidualEvaluation`: whitened residuals and robust costs of position priors |
+| [residual_evaluation.py](residual_evaluation.py) | `ResidualEvaluation`: whitened residuals and robust costs of priors of any dimension |
 | [prior_evaluation.py](prior_evaluation.py) | `PriorEvaluation`: evaluation of all priors at one state |
 | [active_problem.py](active_problem.py) | `ActiveProblem`: active observations with their structure and normal equations |
 | [normal_equations.py](normal_equations.py) | `NormalEquations`: camera blocks, point blocks, couplings, gradients, and the linear model |

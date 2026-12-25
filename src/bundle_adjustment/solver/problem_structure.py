@@ -21,9 +21,10 @@ class ProblemStructure:
     """
     Sparsity of the normal equations of the active observations, found once.
 
-    The active observations become structure rows: those of free points first,
-    sorted by point and then image, so that each point's rows are contiguous, then
-    those of fixed points, which are not eliminated. Every sum of the solver is
+    The active observations become structure rows: those of eliminated points
+    first, sorted by point and then image, so that each point's rows are
+    contiguous, then those of system points and fixed points, which are not
+    eliminated. The rows of a system point touch its auxiliary block. Every sum of the solver is
     prepared here, so iterations only multiply and add.
 
     Parameters
@@ -33,9 +34,10 @@ class ProblemStructure:
     row_images : IntegerArray
         Image of each row, with shape (V,).
     eliminated_count : int
-        Number E of rows that observe free points; they come first.
+        Number E of rows that observe eliminated points; they come first.
     points : IntegerArray
-        Eliminated points, the free points with active observations, (P_e,).
+        Eliminated points, the free points with active observations that are
+        not system points, with shape (P_e,).
     row_points : IntegerArray
         Eliminated point of each of the first E rows, with shape (E,).
     fixed_points : IntegerArray
@@ -46,7 +48,7 @@ class ProblemStructure:
         Rows of each intrinsic's images, ascending.
     groups : tuple[BlockGroup, ...]
         Pose blocks, then the intrinsic blocks of each width, then the auxiliary
-        blocks when there are any, which no observation touches.
+        blocks when there are any, which only the rows of system points touch.
     pairs : tuple[BlockPair, ...]
         Nonzero blocks between each two groups g ≤ h.
     """
@@ -93,7 +95,7 @@ class ProblemStructure:
         active = np.flatnonzero(is_active)
         images = observations.image_indices[active]
         points = observations.point_indices[active]
-        is_free = layout.free_points[points]
+        is_free = layout.eliminated_points[points]
         free_order = np.lexsort((images[is_free], points[is_free]))
         fixed_order = np.argsort(images[~is_free], kind="stable")
         rows = np.concatenate(
@@ -143,19 +145,22 @@ class ProblemStructure:
                 )
             )
         if layout.auxiliary_count > 0:
-            empty = np.zeros(0, dtype=np.int64)
+            row_blocks = layout.point_blocks[observations.point_indices[rows]]
+            system_rows = np.flatnonzero(np.greater_equal(row_blocks, 0))
             groups.append(
                 BlockGroup.create(
                     AUXILIARY_BLOCK_WIDTH,
                     layout.auxiliary_positions[:, 0],
-                    empty,
-                    empty,
+                    system_rows,
+                    row_blocks[system_rows],
                     row_points,
                     row_count,
                     eliminated_count,
                     point_count,
                 )
             )
+        later_points = observations.point_indices[rows[eliminated_count:]]
+        fixed_points = np.unique(later_points[~layout.free_points[later_points]])
         group_tuple = tuple(groups)
         pairs = tuple(
             BlockPair.create(
@@ -175,7 +180,7 @@ class ProblemStructure:
             eliminated_count=eliminated_count,
             points=eliminated,
             row_points=row_points,
-            fixed_points=np.unique(observations.point_indices[rows[eliminated_count:]]),
+            fixed_points=fixed_points,
             point_sum=KeyedSum.from_keys(row_points, point_count),
             intrinsic_rows=intrinsic_rows,
             groups=group_tuple,

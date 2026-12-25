@@ -65,6 +65,9 @@ class AdjustmentResult[S: SingleRotation]:
     camera_orientation_residuals : PriorResiduals or None
         Rotation errors of the camera orientation priors in the refined scene,
         in radians in each prior's frame; ``None`` without them.
+    scale_bar_residuals : PriorResiduals or None
+        Residuals ``|X_a − X_b| − D`` of the scale bars in the refined scene,
+        with shape (S, 1); ``None`` without them.
     control_point_residuals : PriorResiduals or None
         Residuals ``X − X̄`` of all control points in their order: weighted ones
         as adjusted, fixed ones zero, and check points as triangulated from the
@@ -76,8 +79,9 @@ class AdjustmentResult[S: SingleRotation]:
         combined with the lever arm, that neither the fixed parameters nor the
         priors determine, at the refined scene: 0 when
         the solution is unique, 7 without any, 4 with a single camera center or
-        control point, and 1 with points that all lie on one line, which leave
-        the rotation about it free. A positive value with priors means they are
+        control point, 6 with scale bars alone, which fix only the scale, and 1
+        with points that all lie on one line, which leave the rotation about it
+        free. A positive value with priors means they are
         too few for the world frame, and the refined scene is one of a family of
         equally good solutions.
     """
@@ -95,6 +99,7 @@ class AdjustmentResult[S: SingleRotation]:
     is_bias_determined: BoolArray
     camera_center_residuals: PriorResiduals | None
     camera_orientation_residuals: PriorResiduals | None
+    scale_bar_residuals: PriorResiduals | None
     control_point_residuals: PriorResiduals | None
     gauge_dimension: int
 

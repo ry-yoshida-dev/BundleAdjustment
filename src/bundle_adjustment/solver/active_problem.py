@@ -114,6 +114,10 @@ class ActiveProblem:
             context.orientation_priors.linearize(
                 state, prior_evaluation.orientations, context.layout
             ),
+            context.point_priors.system_rows(prior_evaluation.points, context.layout),
+            context.scale_bars.linearize(
+                state, prior_evaluation.scale_bars, context.layout
+            ),
         )
         point_priors = context.point_priors.linearize(
             prior_evaluation.points, structure

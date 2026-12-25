@@ -35,6 +35,7 @@ from .solver import (
     PointPriorTerms,
     ProblemContext,
     RayTriangulation,
+    ScaleBarTerms,
     SchurSolver,
 )
 from .solver.batched import apply
@@ -204,7 +205,8 @@ class BundleAdjuster:
         mask : ParameterMask or None, default None
             Free parameters; ``None`` frees every parameter.
         priors : Priors or None, default None
-            Measurements of camera centers and control points; ``None`` for none.
+            Measurements of camera centers, camera orientations, control points,
+            and distances between points; ``None`` for none.
 
         Raises
         ------
@@ -348,6 +350,14 @@ class BundleAdjuster:
                     whitened=problem.prior_evaluation.orientations.errors,
                 )
             ),
+            scale_bar_residuals=(
+                None
+                if priors is None or priors.scale_bars is None
+                else PriorResiduals(
+                    differences=problem.prior_evaluation.scale_bars.differences,
+                    whitened=problem.prior_evaluation.scale_bars.errors,
+                )
+            ),
             control_point_residuals=(
                 None
                 if control_points is None
@@ -399,7 +409,8 @@ class BundleAdjuster:
             ``2 · cost`` for ``TrivialLoss``; under a robust loss it discounts
             outliers as their weights do.
         priors : Priors or None, default None
-            Measurements of camera centers and control points; ``None`` for none.
+            Measurements of camera centers, camera orientations, control points,
+            and distances between points; ``None`` for none.
             Fixed control points are fixed at their measured positions, and check
             points and their observations are left out, as in ``adjust``. After
             estimating lever arms, pass ``AdjustmentResult.priors``, which
@@ -447,11 +458,17 @@ class BundleAdjuster:
             )
             camera_prior_norms = problem.prior_evaluation.camera_centers.squared_norms
             orientation_norms = problem.prior_evaluation.orientations.squared_norms
+            scale_bar_norms = problem.prior_evaluation.scale_bars.squared_norms
             # A control point on a free point without observations adds as many
             # unknowns as equations, and its residual is not refined.
             point_priors = context.point_priors
             is_eliminated, _ = point_priors.eliminated(structure)
-            is_counted = is_eliminated | ~scene.mask.points[point_priors.point_indices]
+            prior_points = point_priors.point_indices
+            is_counted = (
+                is_eliminated
+                | np.greater_equal(layout.point_blocks[prior_points], 0)
+                | ~scene.mask.points[prior_points]
+            )
             point_prior_norms = problem.prior_evaluation.points.squared_norms[
                 is_counted
             ]
@@ -463,6 +480,7 @@ class BundleAdjuster:
                     + len(point_prior_norms)
                     + len(orientation_norms)
                 )
+                + len(scale_bar_norms)
                 - rank
             )
             if redundancy <= 0:
@@ -477,12 +495,18 @@ class BundleAdjuster:
                     (context.camera_priors.loss, camera_prior_norms),
                     (point_priors.loss, point_prior_norms),
                     (context.orientation_priors.loss, orientation_norms),
+                    (context.scale_bars.loss, scale_bar_norms),
                 )
             )
             factor = weighted_sum / redundancy
         point_covariances = np.zeros((reconstruction.point_count, 3, 3))
         point_covariances[layout.free_points] = np.nan
         point_covariances[structure.points] = estimation.points * factor
+        camera = estimation.camera * factor
+        system_positions = layout.auxiliary_positions[layout.system_point_blocks]
+        point_covariances[layout.system_points] = camera[
+            system_positions[:, :, np.newaxis], system_positions[:, np.newaxis, :]
+        ]
         # Weighted control points on free points without active observations are
         # known only by their measurements.
         control_points = self._control_points(priors)
@@ -490,13 +514,12 @@ class BundleAdjuster:
             indices = control_points.point_indices
             is_measured_only = (
                 control_points.is_weighted
-                & layout.free_points[indices]
+                & layout.eliminated_points[indices]
                 & ~np.isin(indices, structure.points)
             )
             point_covariances[indices[is_measured_only]] = (
                 control_points.measurements.covariances[is_measured_only] * factor
             )
-        camera = estimation.camera * factor
         poses = np.zeros((reconstruction.image_count, 6, 6), dtype=np.float64)
         blocks = 6 * np.arange(len(layout.posed_images))[:, np.newaxis] + np.arange(6)
         poses[layout.posed_images] = camera[
@@ -547,6 +570,7 @@ class BundleAdjuster:
         is_reduced_system_formed: bool | None = None,
     ) -> ProblemContext:
         camera_center_priors = None if priors is None else priors.camera_centers
+        scale_bars = None if priors is None else priors.scale_bars
         is_lever_arm_free = (
             None
             if camera_center_priors is None
@@ -559,6 +583,7 @@ class BundleAdjuster:
                 mask,
                 is_lever_arm_free,
                 0 if camera_center_priors is None else camera_center_priors.bias_count,
+                None if scale_bars is None else scale_bars.endpoint_indices,
             ),
             loss=self.loss,
             derivative_method=self.derivative_method,
@@ -574,6 +599,7 @@ class BundleAdjuster:
             orientation_priors=OrientationPriorTerms.create(
                 None if priors is None else priors.camera_orientations
             ),
+            scale_bars=ScaleBarTerms.create(scale_bars),
         )
 
     @staticmethod

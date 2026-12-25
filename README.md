@@ -7,7 +7,7 @@
 - **Scene**: intrinsics shared by any number of images, world-to-camera poses in any rotation representation, and world points.
 - **Observations**: pixels of points in images, each with its own covariance. An observation that a step makes invalid, such as a point crossing a camera plane, is deactivated and reported instead of stalling the adjustment (`InvalidObservationPolicy`).
 - **Fixed parameters**: rotations, camera center coordinates, single camera model parameters (such as the skew or a distortion coefficient), and points (such as control points). `ParameterMask.fixing_gauge` removes the similarity freedom of the scene.
-- **Priors** (`Priors`): measured camera centers, such as GNSS fixes (`CameraCenterPriors`), with lever arms (antenna offsets in the camera frame), one per sensor or rig camera, each known or estimated, and an optional unknown shift per flight or GNSS session, measured camera orientations, such as IMU attitudes (`CameraOrientationPriors`), with covariances in the camera or world frame (`OrientationFrame`), and control points (`ControlPoints`) whose role (`ControlPointRole`) is weighted, fixed, or check. Each measured position has a full 3 × 3 covariance, and each kind of prior its own robust loss. Priors add blocks to the camera matrix and to the point blocks before the points are eliminated, so both linear solvers keep their cost. Check points are left out and triangulated afterwards from the refined cameras. Metric and whitened residuals of every prior are reported (`PriorResiduals`). Once priors determine the similarity of the scene, such as three camera centers or control points not on one line, the gauge needs no fixing and the covariances are those of the world frame; `gauge_dimension` of the result and of the covariances reports the similarity degrees of freedom still undetermined, such as one for priors on one line, including those an estimated lever arm compensates (`is_lever_arm_determined` per lever arm).
+- **Priors** (`Priors`): measured camera centers, such as GNSS fixes (`CameraCenterPriors`), with lever arms (antenna offsets in the camera frame), one per sensor or rig camera, each known or estimated, and an optional unknown shift per flight or GNSS session, measured camera orientations, such as IMU attitudes (`CameraOrientationPriors`), with covariances in the camera or world frame (`OrientationFrame`), scale bars, measured distances between points that fix the scale alone (`ScaleBars`), and control points (`ControlPoints`) whose role (`ControlPointRole`) is weighted, fixed, or check. Each measured position has a full 3 × 3 covariance, and each kind of prior its own robust loss. Priors add blocks to the camera matrix and to the point blocks before the points are eliminated, so both linear solvers keep their cost; the endpoints of scale bars, which couple two points, are estimated in the reduced camera system instead of being eliminated. Check points are left out and triangulated afterwards from the refined cameras. Metric and whitened residuals of every prior are reported (`PriorResiduals`). Once priors determine the similarity of the scene, such as three camera centers or control points not on one line, the gauge needs no fixing and the covariances are those of the world frame; `gauge_dimension` of the result and of the covariances reports the similarity degrees of freedom still undetermined, such as one for priors on one line, including those an estimated lever arm compensates (`is_lever_arm_determined` per lever arm).
 - **Tied parameters**: groups of camera model parameters of one intrinsic refined as one unknown (`IntrinsicTie`), such as the shared focal length `fx = fy` of COLMAP's `SIMPLE_*` models. Tied parameters share one column of the reduced camera system, whose Jacobian is the sum of theirs, so they stay exactly equal, and their covariances are those of the shared unknown.
 - **Covariances**: first-order covariances of every free parameter and the estimated lever arms and biases, with their cross-covariances with the poses, including the priors, optionally scaled by the a posteriori variance factor. With a free gauge, exactly the similarity directions that neither the fixed parameters nor the priors determine, alone or combined with the lever arm, are removed (Moore-Penrose inverse).
 - **Termination**: Ceres defaults, a relative cost change of 1e-6, a relative step of 1e-8, and a gradient of 1e-10 of its initial value.
@@ -160,6 +160,23 @@ check_error = result.control_point_residuals.distances[3]
 ```
 
 Check points are triangulated from the refined cameras afterwards; those that `CheckPointParameters` (views, triangulation angle, reprojection error) reject are NaN.
+
+Without a world frame, as in close-range work, scale bars fix the scale; with the pose of one image fixed, the gauge is then determined:
+
+```python
+from bundle_adjustment import ScaleBars
+
+bars = ScaleBars.uniform(
+    np.array([[3, 17], [28, 41]]),
+    np.linalg.norm(points[[3, 28]] - points[[17, 41]], axis=1),  # measured lengths
+    0.001,
+)
+mask = ParameterMask.create(
+    scene, fixed_poses=[0], fixed_intrinsic_parameters={0: unused}
+)
+result = adjuster.adjust(scene, observations, mask, Priors(scale_bars=bars))
+print(result.gauge_dimension, result.scale_bar_residuals.differences)  # 0, (2, 1)
+```
 
 For large global problems, choose the iterative solver:
 

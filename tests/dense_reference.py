@@ -16,6 +16,7 @@ from bundle_adjustment import (
     Observations,
     ParameterMask,
     Reconstruction,
+    ScaleBars,
 )
 from bundle_adjustment.solver import (
     POSE_PARAMETER_COUNT,
@@ -27,6 +28,7 @@ from bundle_adjustment.solver import (
     PointPriorTerms,
     PriorRowEquations,
     ProblemContext,
+    ScaleBarTerms,
 )
 from bundle_adjustment.solver.batched import integers, last_axis_length
 
@@ -106,14 +108,16 @@ def dense_problem[S: SingleRotation](
     camera_center_priors: CameraCenterPriors | None = None,
     control_points: ControlPoints | None = None,
     orientation_priors: CameraOrientationPriors | None = None,
+    scale_bars: ScaleBars | None = None,
 ) -> DenseProblem:
     """
     Return J̃ with columns the reduced camera system, then 3 per eliminated point.
 
     Each row's blocks are scattered into place, so the matrix is an independent
     reference for every product the solver forms blockwise. The rows of the
-    camera center priors follow those of the observations, then those of the
-    weighted control points on eliminated points.
+    priors on camera parameters and system points follow those of the
+    observations, then those of the weighted control points on eliminated
+    points.
     """
     is_lever_arm_free = (
         None
@@ -124,6 +128,7 @@ def dense_problem[S: SingleRotation](
         mask,
         is_lever_arm_free,
         0 if camera_center_priors is None else camera_center_priors.bias_count,
+        None if scale_bars is None else scale_bars.endpoint_indices,
     )
     context = ProblemContext(
         observations=observations,
@@ -137,6 +142,7 @@ def dense_problem[S: SingleRotation](
         camera_priors=CameraPriorTerms.create(camera_center_priors),
         point_priors=PointPriorTerms.create(control_points),
         orientation_priors=OrientationPriorTerms.create(orientation_priors),
+        scale_bars=ScaleBarTerms.create(scale_bars),
     )
     state = BundleState.from_reconstruction(
         reconstruction,

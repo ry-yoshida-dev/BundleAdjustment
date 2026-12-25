@@ -12,14 +12,14 @@ from .batched import apply
 @dataclass(frozen=True)
 class ResidualEvaluation:
     """
-    Whitened residuals of position priors at one state, with their robust costs.
+    Whitened residuals of priors at one state, with their robust costs.
 
     Parameters
     ----------
     differences : FloatArray
-        Estimated minus measured positions, with shape (K, 3).
+        Estimated minus measured values, such as positions, with shape (K, d).
     errors : FloatArray
-        Whitened residuals ``L · difference``, with shape (K, 3).
+        Whitened residuals ``L · difference``, with shape (K, d).
     costs : FloatArray
         ρ(s) of each squared whitened residual s, with shape (K,).
     """
@@ -38,9 +38,9 @@ class ResidualEvaluation:
         Parameters
         ----------
         differences : FloatArray
-            Estimated minus measured positions, with shape (K, 3).
+            Estimated minus measured values, with shape (K, d).
         whitening : FloatArray
-            Whitening matrices L, with shape (K, 3, 3).
+            Whitening matrices L, with shape (K, d, d).
         loss : RobustLoss
             Robust loss ρ.
         """

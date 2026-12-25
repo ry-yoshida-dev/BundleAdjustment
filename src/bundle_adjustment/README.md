@@ -15,6 +15,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 | [camera_center_priors.py](camera_center_priors.py) | `CameraCenterPriors`: measured camera centers with a fixed or estimated lever arm per sensor and a bias per flight |
 | [control_points.py](control_points.py) | `ControlPoints`: points with measured positions and their roles |
 | [camera_orientation_priors.py](camera_orientation_priors.py) | `CameraOrientationPriors`: measured camera orientations, such as IMU attitudes, with covariances and a robust loss |
+| [scale_bars.py](scale_bars.py) | `ScaleBars`: measured distances between pairs of points, with standard deviations and a robust loss |
 | [orientation_frame.py](orientation_frame.py) | `OrientationFrame`: camera or world frame of the orientation errors and covariances |
 | [control_point_role.py](control_point_role.py) | `ControlPointRole`: weighted, fixed, or check point |
 | [check_point_parameters.py](check_point_parameters.py) | `CheckPointParameters`: view count, triangulation angle, and reprojection error a triangulated check point must meet |

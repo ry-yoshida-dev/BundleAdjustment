@@ -102,7 +102,7 @@ class OrientationPriorTerms:
         layout: ParameterLayout,
     ) -> FloatArray:
         """
-        Return how the similarity generators move the residuals, (3 · K, 7 + 3 · A).
+        Return how the similarity generators move the residuals, (3 · K, 7 + 3 · A_p).
 
         Parameters
         ----------
@@ -114,7 +114,7 @@ class OrientationPriorTerms:
             Auxiliary blocks, which these priors do not depend on.
         """
         motions = self.pose_jacobians(state) @ pose_generators[self.image_indices]
-        padding = AUXILIARY_BLOCK_WIDTH * layout.auxiliary_count
+        padding = AUXILIARY_BLOCK_WIDTH * layout.parameter_auxiliary_count
         return np.pad(motions, ((0, 0), (0, 0), (0, padding))).reshape(-1, 7 + padding)
 
     def linearize(
