@@ -105,8 +105,8 @@ class CameraPriorTerms:
         measured = state.centers[images] + apply(
             transposed(state.rotations[images]), self._lever_arms(state)
         )
-        has_bias = np.flatnonzero(np.greater_equal(self.bias_indices, 0))
-        measured[has_bias] += state.biases[self.bias_indices[has_bias]]
+        biased_rows = np.flatnonzero(np.greater_equal(self.bias_indices, 0))
+        measured[biased_rows] += state.biases[self.bias_indices[biased_rows]]
         return ResidualEvaluation.create(
             measured - self.positions, self.whitening, self.loss
         )
