@@ -107,8 +107,10 @@ class ActiveProblem:
             structure = None
         if prior_evaluation is None:
             prior_evaluation = context.evaluate_priors(state)
-        camera_priors = context.camera_priors.linearize(
-            state, prior_evaluation.camera_centers, context.layout
+        prior_rows = (
+            context.camera_priors.linearize(
+                state, prior_evaluation.camera_centers, context.layout
+            ),
         )
         point_priors = context.point_priors.linearize(
             prior_evaluation.points, structure
@@ -119,7 +121,7 @@ class ActiveProblem:
             evaluation=rows_evaluation,
             prior_evaluation=prior_evaluation,
             equations=NormalEquations.build(
-                linearization, structure, context.layout, camera_priors, point_priors
+                linearization, structure, context.layout, prior_rows, point_priors
             ),
         )
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 import numpy as np
 from array_type import FloatArray, IntegerArray
@@ -33,7 +33,8 @@ class CameraCenterPriors:
     down, z forward for the usual OpenCV-style cameras), the "GPS/INS offset" of
     Metashape. It is either known and fixed, or one unknown shared by all priors;
     it is then determined only if the images have different orientations, such as
-    flight lines in opposite directions, or control points fix the scene.
+    flight lines in opposite directions, or control points fix the scene, which
+    ``AdjustmentResult.is_lever_arm_determined`` reports.
 
     Parameters
     ----------
@@ -84,17 +85,6 @@ class CameraCenterPriors:
     def count(self) -> int:
         """Return the number of priors K."""
         return len(self.image_indices)
-
-    def with_lever_arm(self, lever_arm: FloatArray) -> CameraCenterPriors:
-        """
-        Return these priors with another lever arm, such as the one an adjustment estimated.
-
-        Parameters
-        ----------
-        lever_arm : FloatArray
-            Lever arm in the camera frame, with shape (3,).
-        """
-        return replace(self, lever_arm=lever_arm)
 
     def validate_for[S: SingleRotation](
         self, reconstruction: Reconstruction[S]

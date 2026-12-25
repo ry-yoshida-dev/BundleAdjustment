@@ -24,7 +24,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 | [linear_solver.py](linear_solver.py) | `LinearSolver`: dense or iterative solution of the reduced camera system |
 | [preconditioner.py](preconditioner.py) | `Preconditioner`: block-diagonal preconditioners of the iterative solver |
 | [invalid_observation_policy.py](invalid_observation_policy.py) | `InvalidObservationPolicy`: deactivation of observations that a step makes invalid |
-| [adjustment_result.py](adjustment_result.py) | `AdjustmentResult`: refined scene and lever arm, costs, termination, and residuals of observations and priors |
+| [adjustment_result.py](adjustment_result.py) | `AdjustmentResult`: refined scene, the priors with the refined lever arm, costs, termination, gauge freedom, and residuals of observations and priors |
 | [termination_reason.py](termination_reason.py) | `TerminationReason`: why the solver stopped |
 | [reconstruction_covariance.py](reconstruction_covariance.py) | `ReconstructionCovariance`: covariances of poses, camera centers, intrinsics, points, and the lever arm |
 | [robust_loss.py](robust_loss.py) | `RobustLoss`: function of the squared whitened error and its derivatives |

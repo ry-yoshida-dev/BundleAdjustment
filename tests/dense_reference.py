@@ -23,9 +23,10 @@ from bundle_adjustment.solver import (
     CameraPriorTerms,
     ParameterLayout,
     PointPriorTerms,
+    PriorRowEquations,
     ProblemContext,
 )
-from bundle_adjustment.solver.batched import integers
+from bundle_adjustment.solver.batched import integers, last_axis_length
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,9 @@ def dense_problem[S: SingleRotation](
     weighted control points on eliminated points.
     """
     is_lever_arm_free = (
-        camera_center_priors is not None and camera_center_priors.is_lever_arm_estimated
+        None
+        if camera_center_priors is None
+        else np.array([camera_center_priors.is_lever_arm_estimated])
     )
     layout = ParameterLayout.from_mask(mask, is_lever_arm_free)
     context = ProblemContext(
@@ -129,7 +132,9 @@ def dense_problem[S: SingleRotation](
     )
     state = BundleState.from_reconstruction(
         reconstruction,
-        None if camera_center_priors is None else camera_center_priors.lever_arm,
+        None
+        if camera_center_priors is None
+        else camera_center_priors.lever_arm[np.newaxis],
     )
     rows = np.arange(observations.count)
     start = context.evaluate(state, rows)
@@ -147,17 +152,10 @@ def dense_problem[S: SingleRotation](
     for row, point in enumerate(integers(structure.row_points)):
         columns = size + 3 * point + np.arange(3)
         jacobian[2 * row : 2 * row + 2, columns] = linearization.point_jacobians[row]
-    priors = problem.equations.camera_priors
-    prior_jacobian = np.zeros((3 * len(priors.residuals), jacobian.shape[1]))
-    for index, (row, block) in enumerate(
-        zip(integers(priors.pose_rows), integers(priors.pose_blocks), strict=True)
-    ):
-        columns = POSE_PARAMETER_COUNT * block + np.arange(POSE_PARAMETER_COUNT)
-        prior_jacobian[3 * row : 3 * row + 3, columns] = priors.pose_jacobians[index]
-    for row in range(len(priors.residuals)):
-        prior_jacobian[3 * row : 3 * row + 3, priors.lever_arm_positions] = (
-            priors.lever_arm_jacobians[row]
-        )
+    prior_jacobians = [
+        _prior_jacobian(rows, jacobian.shape[1], layout)
+        for rows in problem.equations.prior_rows
+    ]
     point_priors = problem.equations.point_priors
     point_jacobian = np.zeros((3 * len(point_priors.points), jacobian.shape[1]))
     for row, point in enumerate(integers(point_priors.points)):
@@ -167,14 +165,34 @@ def dense_problem[S: SingleRotation](
         context=context,
         state=state,
         problem=problem,
-        jacobian=np.concatenate([jacobian, prior_jacobian, point_jacobian]),
+        jacobian=np.concatenate([jacobian, *prior_jacobians, point_jacobian]),
         residuals=np.concatenate(
             [
                 linearization.residuals.ravel(),
-                priors.residuals.ravel(),
+                *(rows.residuals.ravel() for rows in problem.equations.prior_rows),
                 point_priors.residuals.ravel(),
             ]
         ),
         system_size=size,
         is_pinned=layout.is_pinned,
     )
+
+
+def _prior_jacobian(
+    rows: PriorRowEquations, column_count: int, layout: ParameterLayout
+) -> FloatArray:
+    """Return the dense Jacobian of prior rows on camera parameters, (K · d, columns)."""
+    count = len(rows.residuals)
+    dimension = last_axis_length(rows.residuals)
+    jacobian = np.zeros((count, dimension, column_count))
+    for index, (row, block) in enumerate(
+        zip(integers(rows.pose_rows), integers(rows.pose_blocks), strict=True)
+    ):
+        columns = POSE_PARAMETER_COUNT * block + np.arange(POSE_PARAMETER_COUNT)
+        jacobian[row][:, columns] += rows.pose_jacobians[index]
+    for index, (row, block) in enumerate(
+        zip(integers(rows.auxiliary_rows), integers(rows.auxiliary_blocks), strict=True)
+    ):
+        positions = layout.auxiliary_positions[block : block + 1].ravel()
+        jacobian[row][:, positions] += rows.auxiliary_jacobians[index]
+    return jacobian.reshape(count * dimension, column_count)

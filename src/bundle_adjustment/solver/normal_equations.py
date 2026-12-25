@@ -7,10 +7,10 @@ from array_type import FloatArray
 
 from .batched import apply, transposed
 from .block_group import BlockGroup
-from .camera_prior_equations import CameraPriorEquations
 from .linearization import Linearization
 from .parameter_layout import ParameterLayout
 from .point_prior_equations import PointPriorEquations
+from .prior_row_equations import PriorRowEquations
 from .problem_structure import ProblemStructure
 
 _MIN_DIAGONAL = 1e-6
@@ -24,7 +24,7 @@ class NormalEquations:
 
     With the camera matrix U, the point matrices V_j, and the couplings W, the
     normal matrix is ``[[U, W], [Wᵀ, V]]``. U is kept as the nonzero blocks of the
-    observations and the blocks of the camera center priors, V as one 3 × 3 block
+    observations and the blocks of the prior rows, such as camera center priors, V as one 3 × 3 block
     per eliminated point, including its weighted control point, and W as the couplings F of the items, one per point and
     camera parameter block, so that every product later costs work proportional
     to the observations and priors. The gradient and the diagonal of U include
@@ -50,8 +50,9 @@ class NormalEquations:
         Negative gradients of the eliminated points, with shape (P_e, 3).
     couplings : tuple[FloatArray, ...]
         Coupling F of each item of each block group, with shape (I_g, w_g, 3).
-    camera_priors : CameraPriorEquations
-        Blocks of U, gradient, and linear model of the camera center priors.
+    prior_rows : tuple[PriorRowEquations, ...]
+        Blocks of U, gradient, and linear model of the priors on camera
+        parameters, one per kind of prior.
     point_priors : PointPriorEquations
         Linear model of the weighted control points, whose blocks and gradients
         are part of V and the point gradients.
@@ -66,7 +67,7 @@ class NormalEquations:
     point_matrices: FloatArray
     point_gradients: FloatArray
     couplings: tuple[FloatArray, ...]
-    camera_priors: CameraPriorEquations
+    prior_rows: tuple[PriorRowEquations, ...]
     point_priors: PointPriorEquations
 
     @classmethod
@@ -75,7 +76,7 @@ class NormalEquations:
         linearization: Linearization,
         structure: ProblemStructure,
         layout: ParameterLayout,
-        camera_priors: CameraPriorEquations,
+        prior_rows: tuple[PriorRowEquations, ...],
         point_priors: PointPriorEquations,
     ) -> NormalEquations:
         """Accumulate the normal equations of ``linearization`` and the priors."""
@@ -119,8 +120,9 @@ class NormalEquations:
                     np.diagonal(blocks, axis1=1, axis2=2)
                 )
             normal_blocks.append(blocks)
-        camera_priors.accumulate_gradient(camera_gradient)
-        camera_priors.accumulate_diagonal(camera_diagonal)
+        for prior in prior_rows:
+            prior.accumulate_gradient(camera_gradient)
+            prior.accumulate_diagonal(camera_diagonal)
         transposed_points = transposed(point_jacobians)
         point_matrices = structure.point_sum.apply(transposed_points @ point_jacobians)
         point_gradients = structure.point_sum.apply(
@@ -137,7 +139,7 @@ class NormalEquations:
             point_matrices=point_matrices,
             point_gradients=point_gradients,
             couplings=tuple(couplings),
-            camera_priors=camera_priors,
+            prior_rows=prior_rows,
             point_priors=point_priors,
         )
 
@@ -183,9 +185,10 @@ class NormalEquations:
         point_steps : FloatArray
             Steps of the eliminated points, with shape (P_e, 3).
         """
-        return self.camera_priors.model_decrease(
-            camera_step
-        ) + self.point_priors.model_decrease(point_steps)
+        return sum(
+            (prior.model_decrease(camera_step) for prior in self.prior_rows),
+            self.point_priors.model_decrease(point_steps),
+        )
 
     def model_decreases(
         self, camera_step: FloatArray, point_steps: FloatArray

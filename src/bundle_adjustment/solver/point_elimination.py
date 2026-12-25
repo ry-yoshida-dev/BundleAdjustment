@@ -154,7 +154,8 @@ class PointElimination:
                 product[second.positions] += pair.normal_second_sum.apply(
                     apply(transposed(blocks), first_values[pair.normal_first_blocks])
                 )
-        equations.camera_priors.accumulate_product(vector, product)
+        for prior in equations.prior_rows:
+            prior.accumulate_product(vector, product)
         transfers = apply(self.inverse_points, self.point_transfer(vector))
         for group, couplings in zip(groups, equations.couplings, strict=True):
             product[group.positions] -= group.item_block_sum.apply(
@@ -195,7 +196,8 @@ class PointElimination:
                     @ transposed(equations.couplings[index])
                 )
             result.append(blocks)
-        equations.camera_priors.accumulate_diagonal_blocks(result)
+        for prior in equations.prior_rows:
+            prior.accumulate_diagonal_blocks(result)
         return tuple(result)
 
     def write_upper(self, matrix: FloatArray) -> None:
@@ -239,7 +241,8 @@ class PointElimination:
             rows = first.positions[pair.first_blocks][:, :, np.newaxis]
             columns = second.positions[pair.second_blocks][:, np.newaxis, :]
             matrix[rows, columns] = blocks
-        equations.camera_priors.accumulate_upper(matrix)
+        for prior in equations.prior_rows:
+            prior.accumulate_upper(matrix)
         matrix.reshape(-1)[:: self.size + 1] += self.diagonal_addition
 
     def point_transfer(self, vector: FloatArray) -> FloatArray:

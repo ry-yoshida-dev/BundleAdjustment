@@ -12,8 +12,8 @@ from .intrinsic_parameterization import IntrinsicParameterization
 POSE_PARAMETER_COUNT = 6
 """Rotation increment (3) and camera center (3) of each image."""
 
-LEVER_ARM_PARAMETER_COUNT = 3
-"""Lever arm of the camera center priors, in the camera frame."""
+AUXILIARY_BLOCK_WIDTH = 3
+"""Parameters of each auxiliary block, such as a lever arm in the camera frame."""
 
 
 @dataclass(frozen=True)
@@ -27,8 +27,9 @@ class ParameterLayout:
     intrinsic with free parameters, holding one column per unknown: each free
     parameter, except that tied parameters share one (``IntrinsicParameterization``). Pose blocks come first in
     image order, then intrinsic blocks grouped by width, narrowest first, so that
-    blocks of one width share arrays without padding, then the block of the lever
-    arm of the camera center priors when it is estimated. The fixed entries of a posed
+    blocks of one width share arrays without padding, then the auxiliary blocks of
+    three parameters that no observation touches: the estimated lever arms of the
+    camera center priors. The fixed entries of a posed
     image's block are pinned: their Jacobian columns are zero and their diagonal
     one, so their step is exactly zero.
 
@@ -51,8 +52,10 @@ class ParameterLayout:
         intrinsics without one.
     width_groups : tuple[tuple[int, ...], ...]
         Intrinsics of each block width, in system order, narrowest width first.
-    lever_arm_offset : int
-        System position of the lever arm block, −1 when the lever arm is fixed.
+    auxiliary_offset : int
+        System position of the first auxiliary block.
+    lever_arm_blocks : IntegerArray
+        Auxiliary block of each lever arm, −1 for fixed ones, with shape (L,).
     system_size : int
         Size of the reduced camera system.
     """
@@ -63,12 +66,13 @@ class ParameterLayout:
     pose_blocks: IntegerArray
     intrinsic_offsets: tuple[int, ...]
     width_groups: tuple[tuple[int, ...], ...]
-    lever_arm_offset: int
+    auxiliary_offset: int
+    lever_arm_blocks: IntegerArray
     system_size: int
 
     @classmethod
     def from_mask(
-        cls, mask: ParameterMask, is_lever_arm_free: bool = False
+        cls, mask: ParameterMask, is_lever_arm_free: BoolArray | None = None
     ) -> ParameterLayout:
         """
         Create the layout of the free parameters of ``mask``.
@@ -77,8 +81,9 @@ class ParameterLayout:
         ----------
         mask : ParameterMask
             Free parameters of the reconstruction.
-        is_lever_arm_free : bool, default False
-            Whether the lever arm of the camera center priors is refined.
+        is_lever_arm_free : BoolArray or None, default None
+            Whether each lever arm of the camera center priors is refined, with
+            shape (L,); ``None`` for no lever arms.
         """
         pose_free = np.concatenate(
             [np.repeat(mask.rotations[:, np.newaxis], 3, axis=1), mask.centers],
@@ -102,9 +107,16 @@ class ParameterLayout:
                 offsets[member] = offset
                 offset += width
             groups.append(members)
-        lever_arm_offset = offset if is_lever_arm_free else -1
-        if is_lever_arm_free:
-            offset += LEVER_ARM_PARAMETER_COUNT
+        is_free = (
+            np.zeros(0, dtype=np.bool_)
+            if is_lever_arm_free is None
+            else np.asarray(is_lever_arm_free, dtype=np.bool_)
+        )
+        lever_arm_blocks = np.where(is_free, np.cumsum(is_free) - 1, -1).astype(
+            np.int64
+        )
+        auxiliary_offset = offset
+        offset += AUXILIARY_BLOCK_WIDTH * int(np.count_nonzero(is_free))
         return cls(
             pose_free=pose_free,
             intrinsic_parameterizations=parameterizations,
@@ -112,7 +124,8 @@ class ParameterLayout:
             pose_blocks=pose_blocks,
             intrinsic_offsets=tuple(offsets),
             width_groups=tuple(groups),
-            lever_arm_offset=lever_arm_offset,
+            auxiliary_offset=auxiliary_offset,
+            lever_arm_blocks=lever_arm_blocks,
             system_size=offset,
         )
 
@@ -168,14 +181,24 @@ class ParameterLayout:
         columns = parameterization.columns[parameterization.is_free]
         return (self.intrinsic_offsets[index] + columns).astype(np.int64)
 
+    @property
+    def auxiliary_count(self) -> int:
+        """Return the number A of auxiliary blocks."""
+        return (self.system_size - self.auxiliary_offset) // AUXILIARY_BLOCK_WIDTH
+
     @cached_property
-    def lever_arm_positions(self) -> IntegerArray:
-        """Return the system positions of the lever arm, (3,), or (0,) when it is fixed."""
-        if self.lever_arm_offset < 0:
-            return np.zeros(0, dtype=np.int64)
-        return self.lever_arm_offset + np.arange(
-            LEVER_ARM_PARAMETER_COUNT, dtype=np.int64
-        )
+    def auxiliary_positions(self) -> IntegerArray:
+        """Return the system positions of each auxiliary block, with shape (A, 3)."""
+        return (
+            self.auxiliary_offset
+            + AUXILIARY_BLOCK_WIDTH * np.arange(self.auxiliary_count)[:, np.newaxis]
+            + np.arange(AUXILIARY_BLOCK_WIDTH)
+        ).astype(np.int64)
+
+    @property
+    def lever_arm_count(self) -> int:
+        """Return the number L of lever arms, fixed or estimated."""
+        return len(self.lever_arm_blocks)
 
     @property
     def camera_parameter_count(self) -> int:
@@ -188,7 +211,7 @@ class ParameterLayout:
         Return the number of unknowns of the reduced camera system.
 
         They are the C free camera parameters less those tied to another, and the
-        lever arm when it is estimated.
+        auxiliary parameters.
         """
         return self.system_size - int(np.count_nonzero(self.is_pinned))
 
@@ -197,7 +220,7 @@ class ParameterLayout:
         """Return whether each system position is a fixed entry of a pose block."""
         is_pinned = np.ones(self.system_size, dtype=np.bool_)
         is_pinned[self.free_positions] = False
-        is_pinned[self.lever_arm_positions] = False
+        is_pinned[self.auxiliary_positions.ravel()] = False
         return is_pinned
 
     def pose_steps(self, system_vector: FloatArray) -> FloatArray:
@@ -225,9 +248,21 @@ class ParameterLayout:
         ]
         return step
 
-    def lever_arm_step(self, system_vector: FloatArray) -> FloatArray:
-        """Return the lever arm part of a system vector, (3,), zero when it is fixed."""
-        step = np.zeros(LEVER_ARM_PARAMETER_COUNT, dtype=np.float64)
-        if self.lever_arm_offset >= 0:
-            step[:] = system_vector[self.lever_arm_positions]
-        return step
+    def auxiliary_steps(
+        self, system_vector: FloatArray, blocks: IntegerArray
+    ) -> FloatArray:
+        """
+        Return the parts of a system vector of some auxiliary blocks, with shape (n, 3).
+
+        Parameters
+        ----------
+        system_vector : FloatArray
+            Vector with shape (system size,).
+        blocks : IntegerArray
+            Auxiliary block of each part, −1 for fixed parts, which get zeros,
+            with shape (n,).
+        """
+        steps = np.zeros((len(blocks), AUXILIARY_BLOCK_WIDTH), dtype=np.float64)
+        is_free = blocks >= 0
+        steps[is_free] = system_vector[self.auxiliary_positions[blocks[is_free]]]
+        return steps

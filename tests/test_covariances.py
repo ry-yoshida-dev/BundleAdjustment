@@ -55,7 +55,7 @@ def _dense_inverse(
     columns = np.concatenate(
         [
             layout.free_positions,
-            layout.lever_arm_positions,
+            layout.auxiliary_positions.ravel(),
             size + np.arange(point_columns),
         ]
     )
@@ -72,7 +72,7 @@ def _dense_inverse(
         inverse = projector @ inverse @ projector
     else:
         inverse = scales[:, np.newaxis] * scaled_inverse * scales
-    count = layout.camera_parameter_count + len(layout.lever_arm_positions)
+    count = layout.camera_parameter_count + layout.auxiliary_positions.size
     point_count = (len(columns) - count) // 3
     points = np.stack(
         [
@@ -315,6 +315,42 @@ class TestCovariancesWithPriors:
         else:
             assert covariance.lever_arm is None
 
+    def test_undetermined_lever_arm_gives_the_minimum_norm(self) -> None:
+        """
+        Optical axes that meet let the forward lever arm compensate the scale.
+
+        The combined direction is removed like a gauge, and the covariances are
+        the pseudo-inverse of the dense normal matrix.
+        """
+        scene = make_scene(image_count=8, point_count=30, seed=12)
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
+        priors = self._priors(scene, list(range(8)), is_lever_arm_estimated=True)
+        adjuster = BundleAdjuster()
+        camera, points = _dense_inverse(
+            adjuster, scene.truth, scene.observations, mask, 1, priors
+        )
+        covariance = adjuster.covariances(
+            scene.truth, scene.observations, mask, priors=Priors(camera_centers=priors)
+        )
+        assert covariance.gauge_dimension == 1
+        count = len(covariance.camera_parameters)
+        np.testing.assert_allclose(
+            covariance.camera_parameters,
+            camera[:count, :count],
+            rtol=1e-5,
+            atol=1e-7 * largest_magnitude(camera),
+        )
+        assert covariance.lever_arm is not None
+        np.testing.assert_allclose(
+            covariance.lever_arm,
+            camera[count:, count:],
+            rtol=1e-5,
+            atol=1e-7 * largest_magnitude(camera),
+        )
+        np.testing.assert_allclose(
+            covariance.points, points, rtol=1e-5, atol=1e-7 * largest_magnitude(points)
+        )
+
     def test_two_priors_leave_the_rotation_about_their_line(self) -> None:
         """Two camera centers fix all but the rotation about their line: one direction removed."""
         scene = make_scene(image_count=8, point_count=30, seed=12)
@@ -358,7 +394,7 @@ class TestCovariancesWithPriors:
             result.reconstruction,
             observations,
             mask,
-            priors=Priors(camera_centers=priors).with_lever_arm(result.lever_arm),
+            priors=result.priors,
             use_variance_factor=True,
         )
         residuals = result.residuals
@@ -368,7 +404,7 @@ class TestCovariancesWithPriors:
         weighted = float(np.sum(residuals**2)) + float(
             np.sum(priors.loss.weights(prior_norms) * prior_norms)
         )
-        layout = ParameterLayout.from_mask(mask, is_lever_arm_free=True)
+        layout = ParameterLayout.from_mask(mask, is_lever_arm_free=np.array([True]))
         rank = layout.camera_unknown_count + 3 * scene.truth.point_count
         redundancy = 2 * observations.count + 3 * priors.count - rank
         assert covariance.variance_factor == pytest.approx(

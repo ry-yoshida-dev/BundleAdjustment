@@ -423,27 +423,40 @@ class TestDegenerateInputs:
         assert residuals.count == 0
         assert np.all(np.isnan(residuals.root_mean_square))
 
-    def test_undetermined_lever_arm_has_no_covariance(self, scene: Scene) -> None:
+    def test_undetermined_lever_arm_is_reported(self, scene: Scene) -> None:
         """
         When all optical axes meet at one distance, the forward lever arm is the scale.
 
-        The adjustment still converges, but the covariances are undefined.
+        The adjustment converges to one of a family of solutions, reports the
+        combined direction as gauge freedom, and the covariances are those of
+        the minimum-norm solution.
         """
         priors = Priors(
             camera_centers=_priors(scene.truth, is_lever_arm_estimated=True)
         )
         adjuster = BundleAdjuster()
-        result = adjuster.adjust(
+        mask = _free_mask(scene)
+        result = adjuster.adjust(scene.truth, scene.observations, mask, priors)
+        assert result.termination_reason is not TerminationReason.NO_PROGRESS
+        assert result.gauge_dimension == 1
+        assert not result.is_lever_arm_determined
+        covariance = adjuster.covariances(
+            result.reconstruction, scene.observations, mask, priors=result.priors
+        )
+        assert covariance.gauge_dimension == 1
+        assert covariance.lever_arm is not None
+        assert np.all(np.isfinite(covariance.lever_arm))
+
+    def test_determined_lever_arm_is_reported(self) -> None:
+        scene = make_scene(image_count=8, point_count=30, seed=3, target_spread=1.0)
+        priors = Priors(
+            camera_centers=_priors(scene.truth, is_lever_arm_estimated=True)
+        )
+        result = BundleAdjuster().adjust(
             scene.truth, scene.observations, _free_mask(scene), priors
         )
-        assert result.termination_reason is not TerminationReason.NO_PROGRESS
-        with pytest.raises(np.linalg.LinAlgError, match="not determined"):
-            _ = adjuster.covariances(
-                result.reconstruction,
-                scene.observations,
-                _free_mask(scene),
-                priors=priors.with_lever_arm(result.lever_arm),
-            )
+        assert result.gauge_dimension == 0
+        assert result.is_lever_arm_determined
 
 
 class TestValidation:

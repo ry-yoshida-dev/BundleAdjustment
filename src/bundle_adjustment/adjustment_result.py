@@ -6,6 +6,7 @@ from array_type import BoolArray, FloatArray
 from rotation import SingleRotation
 
 from .prior_residuals import PriorResiduals
+from .priors import Priors
 from .reconstruction import Reconstruction
 from .termination_reason import TerminationReason
 
@@ -42,9 +43,16 @@ class AdjustmentResult[S: SingleRotation]:
         Reprojection errors (projected minus observed pixels) in the refined scene,
         with check points triangulated, with shape (O, 2), NaN where the
         projection is invalid.
-    lever_arm : FloatArray or None
-        Lever arm of the camera center priors, refined when estimated, with shape
-        (3,); ``None`` without camera center priors.
+    priors : Priors or None
+        The priors of the adjustment with the lever arm refined when it was
+        estimated; pass them to ``BundleAdjuster.covariances`` so that it
+        linearizes where the adjustment ended. ``None`` without priors.
+    is_lever_arm_determined : bool
+        Whether the lever arm is fixed or determined by the observations and
+        priors. An estimated lever arm that can compensate a similarity of the
+        scene, such as the forward lever arm and the scale when all optical
+        axes meet, or the whole lever arm and the translation when all images
+        share one orientation, is not, and adds to ``gauge_dimension``.
     camera_center_residuals : PriorResiduals or None
         Residuals ``C + Rᵀ l − C̄`` of the camera center priors in the refined
         scene; ``None`` without them.
@@ -55,8 +63,9 @@ class AdjustmentResult[S: SingleRotation]:
         ``BundleAdjuster.check_point_parameters``, such as those seen validly by
         fewer than two images; ``None`` without control points.
     gauge_dimension : int
-        Number of similarity degrees of freedom of the scene that neither the
-        fixed parameters nor the priors determine, at the refined scene: 0 when
+        Number of similarity degrees of freedom of the scene, each possibly
+        combined with the lever arm, that neither the fixed parameters nor the
+        priors determine, at the refined scene: 0 when
         the solution is unique, 7 without any, 4 with a single camera center or
         control point, and 1 with points that all lie on one line, which leave
         the rotation about it free. A positive value with priors means they are
@@ -72,7 +81,15 @@ class AdjustmentResult[S: SingleRotation]:
     is_used: BoolArray
     is_deactivated: BoolArray
     residuals: FloatArray
-    lever_arm: FloatArray | None
+    priors: Priors | None
+    is_lever_arm_determined: bool
     camera_center_residuals: PriorResiduals | None
     control_point_residuals: PriorResiduals | None
     gauge_dimension: int
+
+    @property
+    def lever_arm(self) -> FloatArray | None:
+        """Return the lever arm of the camera center priors, refined when estimated, (3,); ``None`` without them."""
+        if self.priors is None or self.priors.camera_centers is None:
+            return None
+        return self.priors.camera_centers.lever_arm

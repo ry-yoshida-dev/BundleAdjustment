@@ -25,7 +25,7 @@ class BundleState:
     Camera centers and points are relative to a world origin, such as the mean of
     the measured positions, so that the solver's relative tolerances and the
     gauge analysis behave the same for projected coordinates with offsets of
-    millions of metres as for local ones. Rotations, intrinsics, and the lever arm
+    millions of metres as for local ones. Rotations, intrinsics, and the lever arms
     do not depend on the origin.
 
     Parameters
@@ -40,8 +40,9 @@ class BundleState:
         Intrinsic of each image, with shape (N,).
     points : FloatArray
         World points relative to ``origin``, with shape (M, 3).
-    lever_arm : FloatArray
-        Lever arm of the camera center priors in the camera frame, with shape (3,).
+    lever_arms : FloatArray
+        Lever arms of the camera center priors in the camera frame, with shape
+        (L, 3).
     origin : FloatArray
         World position that centers and points are relative to, with shape (3,).
     """
@@ -51,14 +52,14 @@ class BundleState:
     camera_models: tuple[CameraModel, ...]
     intrinsic_indices: IntegerArray
     points: FloatArray
-    lever_arm: FloatArray
+    lever_arms: FloatArray
     origin: FloatArray
 
     @classmethod
     def from_reconstruction[S: SingleRotation](
         cls,
         reconstruction: Reconstruction[S],
-        lever_arm: FloatArray | None = None,
+        lever_arms: FloatArray | None = None,
         origin: FloatArray | None = None,
     ) -> BundleState:
         """
@@ -68,9 +69,9 @@ class BundleState:
         ----------
         reconstruction : Reconstruction
             Scene to collect.
-        lever_arm : FloatArray or None, default None
-            Lever arm of the camera center priors, with shape (3,); ``None`` for
-            a zero lever arm, as without priors.
+        lever_arms : FloatArray or None, default None
+            Lever arms of the camera center priors, with shape (L, 3); ``None``
+            for none, as without priors.
         origin : FloatArray or None, default None
             World position to make centers and points relative to, with shape
             (3,); ``None`` for the world origin.
@@ -93,10 +94,10 @@ class BundleState:
             ),
             intrinsic_indices=np.array(reconstruction.intrinsic_indices),
             points=np.array(reconstruction.points) - offset,
-            lever_arm=(
-                np.zeros(3, dtype=np.float64)
-                if lever_arm is None
-                else np.array(lever_arm, dtype=np.float64)
+            lever_arms=(
+                np.zeros((0, 3), dtype=np.float64)
+                if lever_arms is None
+                else np.array(lever_arms, dtype=np.float64)
             ),
             origin=offset,
         )
@@ -232,16 +233,17 @@ class BundleState:
             camera_models=tuple(models),
             intrinsic_indices=self.intrinsic_indices,
             points=self.points + point_step,
-            lever_arm=self.lever_arm + layout.lever_arm_step(camera_step),
+            lever_arms=self.lever_arms
+            + layout.auxiliary_steps(camera_step, layout.lever_arm_blocks),
             origin=self.origin,
         )
 
     def parameter_norm(self) -> float:
-        """Return the norm of camera centers, camera model parameters, points, and lever arm together."""
+        """Return the norm of camera centers, camera model parameters, points, and lever arms together."""
         norms = [
             np.linalg.norm(self.centers),
             np.linalg.norm(self.points),
-            np.linalg.norm(self.lever_arm),
+            np.linalg.norm(self.lever_arms),
         ]
         norms.extend(np.linalg.norm(model.parameters) for model in self.camera_models)
         return float(np.linalg.norm(np.array(norms, dtype=np.float64)))

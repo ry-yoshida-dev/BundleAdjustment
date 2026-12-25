@@ -3,17 +3,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from array_type import FloatArray
+from array_type import BoolArray, FloatArray
 
 from .batched import last_axis_length
 from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
-from .parameter_layout import POSE_PARAMETER_COUNT, ParameterLayout
+from .parameter_layout import (
+    AUXILIARY_BLOCK_WIDTH,
+    POSE_PARAMETER_COUNT,
+    ParameterLayout,
+)
 from .point_prior_terms import PointPriorTerms
 from .problem_structure import ProblemStructure
 
 _SIMILARITY_DIMENSION = 7
-_RANK_TOLERANCE = 1e-10
+_RANK_TOLERANCE = 1e-6
+_DETERMINED_TOLERANCE = 1e-6
 
 
 @dataclass(frozen=True)
@@ -24,11 +29,18 @@ class GaugeFreedom:
     Projections do not change under ``X ↦ s Q X + t`` applied to points and camera
     centers with ``R ↦ R Qᵀ``. Its infinitesimal generators move the rotation
     increment of each image by ``−R ω``, each camera center and point by
-    ``ω × X + τ + σ X``, and no intrinsic and no lever arm. The combinations that
-    move no fixed parameter and change no prior residual remain free and span the
-    null space of the normal matrix that the gauge causes: seven dimensions when
-    nothing constrains the scene, none when the gauge is fixed or the priors
-    determine it, such as three camera center priors not on one line. Fixed points
+    ``ω × X + τ + σ X``, and no intrinsic. Priors may compensate a similarity
+    by auxiliary parameters, such as the forward lever arm compensating the
+    scale when all optical axes meet, so the auxiliary parameters join the seven
+    generators as unknown columns. The combinations that move no fixed parameter
+    and change no prior residual remain free and span the null space of the
+    normal matrix that the gauge causes: seven dimensions when nothing constrains
+    the scene, none when the gauge is fixed or the priors determine it, such as
+    three camera center priors not on one line with fixed lever arms. With
+    the columns scaled to unit norm, singular values of the constraints below
+    1e-6 of the largest count as free: a converged scene satisfies a
+    degeneracy, such as optical axes that meet, only to the accuracy of the
+    adjustment. Fixed points
     constrain the gauge only through active observations, so unobserved ones are
     left out. Every constraint is one row of a matrix with seven columns, whose
     thin singular value decomposition costs time linear in the number of rows and
@@ -41,10 +53,13 @@ class GaugeFreedom:
         shape (system size, d).
     point_basis : FloatArray
         Part of each free direction at each eliminated point, (P_e, 3, d).
+    is_auxiliary_determined : BoolArray
+        Whether no free direction moves each auxiliary block, with shape (A,).
     """
 
     camera_basis: FloatArray
     point_basis: FloatArray
+    is_auxiliary_determined: BoolArray
 
     @classmethod
     def create(
@@ -75,50 +90,64 @@ class GaugeFreedom:
         points = structure.points
         pose_generators = cls._pose_generators(state)
         point_generators = cls._point_generators(state.points)
-        camera_prior_motions = (
-            camera_priors.pose_jacobians(state)
-            @ pose_generators[camera_priors.image_indices]
-        )
-        fixed = np.concatenate(
+        auxiliary_count = layout.auxiliary_count
+        width = _SIMILARITY_DIMENSION + AUXILIARY_BLOCK_WIDTH * auxiliary_count
+        similarity_rows = np.concatenate(
             [
                 pose_generators[~layout.pose_free],
                 point_generators[structure.fixed_points].reshape(
                     -1, _SIMILARITY_DIMENSION
                 ),
-                camera_prior_motions.reshape(-1, _SIMILARITY_DIMENSION),
                 point_generators[
                     np.intersect1d(point_priors.point_indices, points)
                 ].reshape(-1, _SIMILARITY_DIMENSION),
             ]
         )
-        norms = np.sqrt(
+        fixed = np.concatenate(
+            [
+                np.pad(similarity_rows, ((0, 0), (0, width - _SIMILARITY_DIMENSION))),
+                camera_priors.gauge_rows(state, pose_generators, layout),
+            ]
+        )
+        generator_norms = np.sqrt(
             np.sum(pose_generators**2, axis=(0, 1))
             + np.sum(point_generators**2, axis=(0, 1))
         )
+        auxiliary_norms = np.sqrt(np.sum(fixed[:, _SIMILARITY_DIMENSION:] ** 2, axis=0))
+        norms = np.concatenate([generator_norms, auxiliary_norms])
         norms = np.where(norms > 0.0, norms, 1.0)
-        null_space = np.eye(_SIMILARITY_DIMENSION)
+        null_space = np.eye(width)
         if len(fixed) > 0:
             # Zero rows complete the right singular vectors when there are fewer
-            # than seven constraints, without changing the null space.
-            padding = np.zeros(
-                (max(_SIMILARITY_DIMENSION - len(fixed), 0), _SIMILARITY_DIMENSION)
-            )
+            # constraints than columns, without changing the null space.
+            padding = np.zeros((max(width - len(fixed), 0), width))
             _, values, vectors = np.linalg.svd(
                 np.concatenate([fixed / norms, padding]), full_matrices=False
             )
             largest = float(np.linalg.norm(values, ord=np.inf))
             rank = int(np.count_nonzero(values > _RANK_TOLERANCE * largest))
             null_space = vectors[rank:].T
+        auxiliary_motion = null_space[_SIMILARITY_DIMENSION:].reshape(
+            auxiliary_count, AUXILIARY_BLOCK_WIDTH * last_axis_length(null_space)
+        )
+        is_auxiliary_determined = np.all(
+            np.less_equal(np.abs(auxiliary_motion), _DETERMINED_TOLERANCE), axis=1
+        )
         null_space = null_space / norms[:, np.newaxis]
         dimension = last_axis_length(null_space)
+        similarity = null_space[:_SIMILARITY_DIMENSION]
         camera_basis = np.zeros((layout.system_size, dimension))
-        pose_basis = (pose_generators @ null_space) * layout.pose_free[:, :, np.newaxis]
+        pose_basis = (pose_generators @ similarity) * layout.pose_free[:, :, np.newaxis]
         camera_basis[: layout.pose_size] = pose_basis[layout.posed_images].reshape(
             layout.pose_size, dimension
         )
+        camera_basis[layout.auxiliary_positions.ravel()] = null_space[
+            _SIMILARITY_DIMENSION:
+        ]
         return cls(
             camera_basis=camera_basis,
-            point_basis=point_generators[points] @ null_space,
+            point_basis=point_generators[points] @ similarity,
+            is_auxiliary_determined=is_auxiliary_determined,
         )
 
     @property

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
-from array_type import FloatArray
 from rotation import SingleRotation
 
 from .camera_center_priors import CameraCenterPriors
@@ -33,26 +32,6 @@ class Priors:
 
     camera_centers: CameraCenterPriors | None = None
     control_points: ControlPoints | None = None
-
-    def with_lever_arm(self, lever_arm: FloatArray | None) -> Priors:
-        """
-        Return these priors with the lever arm of their camera center priors replaced.
-
-        After an adjustment that estimated the lever arm, pass
-        ``priors.with_lever_arm(result.lever_arm)`` to ``BundleAdjuster.covariances``
-        so that it linearizes at the refined lever arm.
-
-        Parameters
-        ----------
-        lever_arm : FloatArray or None
-            Lever arm with shape (3,); ``None`` keeps the priors unchanged, as
-            ``AdjustmentResult.lever_arm`` is without camera center priors.
-        """
-        if lever_arm is None or self.camera_centers is None:
-            return self
-        return replace(
-            self, camera_centers=self.camera_centers.with_lever_arm(lever_arm)
-        )
 
     def validate_for[S: SingleRotation](
         self, reconstruction: Reconstruction[S]
