@@ -5,7 +5,7 @@
 `bundle_adjustment` refines cameras and points together by minimizing reprojection errors, for cameras of any [camera-parameter](https://github.com/ry-yoshida-dev/CameraParameter) model: pinhole, distorted, fisheye, or panoramic. Each Levenberg-Marquardt step eliminates the points (Schur complement) over a sparsity structure analysed once per adjustment, with exact analytic derivatives, and the pixel covariances propagate into covariances of poses, camera centers, intrinsics, and points.
 
 - **Scene**: intrinsics shared by any number of images, world-to-camera poses in any rotation representation, and world points.
-- **Observations**: pixels of points in images, each with its own covariance. An observation that a step makes invalid, such as a point crossing a camera plane, is deactivated and reported instead of stalling the adjustment (`InvalidObservationPolicy`).
+- **Observations**: pixels of points in images, each with its own covariance. An observation that a step makes invalid, such as a point crossing a camera plane, is deactivated and reported instead of stalling the adjustment (`InvalidObservationPolicy`); when steps deactivate more than half of them (`max_deactivated_fraction`), the adjustment stops and reports `OBSERVATIONS_DEACTIVATED` rather than converging on the rest.
 - **Fixed parameters**: rotations, camera center coordinates, single camera model parameters (such as the skew or a distortion coefficient), and points (such as control points). `ParameterMask.fixing_gauge` removes the similarity freedom of the scene.
 - **Priors** (`Priors`): measured camera centers, such as GNSS fixes (`CameraCenterPriors`), with lever arms (antenna offsets in the camera frame), one per sensor or rig camera, each known or estimated, and an optional unknown shift per flight or GNSS session, measured camera orientations, such as IMU attitudes (`CameraOrientationPriors`), with covariances in the camera or world frame (`OrientationFrame`), scale bars, measured distances between points that fix the scale alone (`ScaleBars`), and control points (`ControlPoints`) whose role (`ControlPointRole`) is weighted, fixed, or check. Each measured position has a full 3 × 3 covariance, and each kind of prior its own robust loss. Priors add blocks to the camera matrix and to the point blocks before the points are eliminated, so both linear solvers keep their cost; the endpoints of scale bars, which couple two points, are estimated in the reduced camera system instead of being eliminated. Check points are left out and triangulated afterwards from the refined cameras. Metric and whitened residuals of every prior are reported (`PriorResiduals`). Once priors determine the similarity of the scene, such as three camera centers or control points not on one line, the gauge needs no fixing and the covariances are those of the world frame; `gauge_dimension` of the result and of the covariances reports the similarity degrees of freedom still undetermined, such as one for priors on one line, including those an estimated lever arm compensates (`is_lever_arm_determined` per lever arm).
 - **Tied parameters**: groups of camera model parameters of one intrinsic refined as one unknown (`IntrinsicTie`), such as the shared focal length `fx = fy` of COLMAP's `SIMPLE_*` models. Tied parameters share one column of the reduced camera system, whose Jacobian is the sum of theirs, so they stay exactly equal, and their covariances are those of the shared unknown.
@@ -119,12 +119,13 @@ mask = ParameterMask.fixing_gauge(
 )
 ```
 
-With GNSS positions of the images, refine without fixing the gauge; the priors place the scene in their world frame. Here the antenna sits 10 cm above the projection center (y points down in the camera), with horizontal and vertical accuracies of 2 and 5 cm:
+With GNSS positions of the images, refine without fixing the gauge; the priors place the scene in their world frame. Here the fixes are in projected coordinates (easting, northing, height), the antenna sits 10 cm above the projection center (y points down in the camera), and the horizontal and vertical accuracies are 2 and 5 cm. The start must first be moved near the frame of the priors by a similarity, such as the one Georeferencing estimates; otherwise the cameras are pulled away from their points and the adjustment stops with `TerminationReason.OBSERVATIONS_DEACTIVATED`. Here the closed form of Umeyama fits it to the camera centers:
 
 ```python
 from bundle_adjustment import CameraCenterPriors, PositionMeasurements, Priors
 
-gnss = np.array(eyes) + generator.normal(0.0, 0.02, (4, 3))  # antenna positions
+offset = np.array([500000.0, 4000000.0, 50.0])
+gnss = np.array(eyes) + offset + generator.normal(0.0, 0.02, (4, 3))  # antennas
 priors = Priors(
     camera_centers=CameraCenterPriors(
         image_indices=np.arange(4),
@@ -132,8 +133,22 @@ priors = Priors(
         lever_arms=np.array([0.0, -0.1, 0.0]),
     )
 )
+
+# Align the start with the fixes: gnss ≈ s Q C + t (Umeyama).
+centers = np.stack([extrinsic.camera_center for extrinsic in scene.extrinsics])
+source, target = centers - centers.mean(0), gnss - gnss.mean(0)
+left, values, right = np.linalg.svd(target.T @ source)
+signs = np.array([1.0, 1.0, np.sign(np.linalg.det(left @ right))])
+rotation = (left * signs) @ right
+scale = float(values @ signs) / float(np.sum(source**2))
+scene = scene.transformed(
+    rotation, scale, gnss.mean(0) - scale * rotation @ centers.mean(0)
+)
+points = scene.points
+
 mask = ParameterMask.create(scene, fixed_intrinsic_parameters={0: unused})
 result = adjuster.adjust(scene, observations, mask, priors)
+print(result.termination_reason.is_converged)  # True
 print(result.camera_center_residuals.root_mean_square)  # metric, per axis
 covariance = adjuster.covariances(
     result.reconstruction, observations, mask, priors=result.priors

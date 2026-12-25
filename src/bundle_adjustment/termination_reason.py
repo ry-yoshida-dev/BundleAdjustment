@@ -21,6 +21,16 @@ class TerminationReason(Enum):
     NO_PROGRESS = "no_progress"
     """The damping grew to its limit without finding a step that reduces the cost."""
 
+    OBSERVATIONS_DEACTIVATED = "observations_deactivated"
+    """
+    Accepted steps deactivated more than ``BundleAdjuster.max_deactivated_fraction`` of the observations used at the start.
+
+    The cost then no longer measures the scene: typically the start lies far
+    from the frame of the priors, which pulled the cameras away from their
+    points, and the start must first be aligned with them
+    (``Reconstruction.transformed``).
+    """
+
     @property
     def is_converged(self) -> bool:
         """Return whether the reason is a convergence criterion."""

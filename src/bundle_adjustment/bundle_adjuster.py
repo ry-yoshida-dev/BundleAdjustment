@@ -113,12 +113,18 @@ class BundleAdjuster:
         Smallest gain ratio of an accepted step.
     check_point_parameters : CheckPointParameters, default CheckPointParameters()
         When a check point triangulated after the adjustment counts as determined.
+    max_deactivated_fraction : float, default 0.5
+        Largest share of the observations used at the start that accepted steps
+        may deactivate; beyond it the adjustment stops with
+        ``TerminationReason.OBSERVATIONS_DEACTIVATED`` instead of converging
+        on what is left.
 
     Raises
     ------
     ValueError
         If a count is not positive, a tolerance or step is negative or not finite,
-        the forcing tolerance is not in (0, 1), or the gain ratio not in [0, 1).
+        the forcing tolerance is not in (0, 1), the gain ratio not in [0, 1), or
+        the deactivated fraction not in (0, 1].
     """
 
     loss: RobustLoss = _DEFAULT_LOSS
@@ -139,6 +145,7 @@ class BundleAdjuster:
     derivative_method: DerivativeMethod = DerivativeMethod.ANALYTIC
     min_gain_ratio: float = 1e-3
     check_point_parameters: CheckPointParameters = _DEFAULT_CHECK_POINT_PARAMETERS
+    max_deactivated_fraction: float = 0.5
 
     def __post_init__(self) -> None:
         """Validate the settings."""
@@ -170,6 +177,10 @@ class BundleAdjuster:
             raise ValueError(
                 f"Invalid forcing tolerance: must lie in (0, 1), got {self.forcing_tolerance}."
             )
+        if not 0.0 < self.max_deactivated_fraction <= 1.0:
+            raise ValueError(
+                f"Invalid max deactivated fraction: must lie in (0, 1], got {self.max_deactivated_fraction}."
+            )
         if not 0.0 <= self.min_gain_ratio < 1.0:
             raise ValueError(
                 f"Invalid min gain ratio: must lie in [0, 1), got {self.min_gain_ratio}."
@@ -184,6 +195,14 @@ class BundleAdjuster:
     ) -> AdjustmentResult[S]:
         """
         Refine ``reconstruction`` to fit ``observations`` and ``priors``.
+
+        The start must lie near the solution in the frame of the priors: a
+        scene in an arbitrary SfM frame must first be moved there by a
+        similarity (``Reconstruction.transformed``), such as the one that
+        Georeferencing estimates from camera centers or markers. Otherwise the
+        first steps pull the cameras onto the priors away from their points,
+        which end up behind them, and the adjustment stops with
+        ``TerminationReason.OBSERVATIONS_DEACTIVATED``.
 
         Observations that do not project validly at the start are left out.
         Observations that a step makes invalid, such as by moving a point behind
@@ -296,6 +315,14 @@ class BundleAdjuster:
                             _MIN_DAMPING,
                         )
                         growth = 2.0
+                        deactivated_count = int(
+                            np.count_nonzero(is_initially_used & ~problem.is_active)
+                        )
+                        if deactivated_count > self.max_deactivated_fraction * int(
+                            np.count_nonzero(is_initially_used)
+                        ):
+                            reason = TerminationReason.OBSERVATIONS_DEACTIVATED
+                            break
                     if abs(decrease) <= self.function_tolerance * current_cost:
                         reason = TerminationReason.FUNCTION_TOLERANCE
                         break

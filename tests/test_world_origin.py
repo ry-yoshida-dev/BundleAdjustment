@@ -1,4 +1,4 @@
-"""Tests for adjustments in projected coordinates with large offsets."""
+"""Tests for adjustments in projected coordinates with large offsets, and starts in another frame."""
 
 from __future__ import annotations
 
@@ -20,11 +20,35 @@ from bundle_adjustment import (
     TerminationReason,
 )
 
-from .aerial_scene import make_aerial_scene
+from .aerial_scene import fit_similarity, make_aerial_scene
 from .conftest import Scene, camera_centers, perturbed, transformed
+
+# How far an SfM frame may lie from the priors' frame.
+FAR_OFFSET = np.array([1e5, 0.0, 0.0])
 
 # A UTM-like easting, northing, and height in metres.
 PROJECTED_OFFSET = np.array([500000.0, 4000000.0, 50.0])
+
+
+def _georeferencing_priors(
+    truth: Reconstruction[RotationMatrix], control_indices: IntegerArray
+) -> Priors:
+    """Return exact GNSS fixes of every image and markers in the frame of ``truth``."""
+    return Priors(
+        camera_centers=CameraCenterPriors(
+            image_indices=np.arange(truth.image_count),
+            measurements=PositionMeasurements.per_axis(
+                camera_centers(truth), [0.03, 0.03, 0.05]
+            ),
+        ),
+        control_points=ControlPoints(
+            point_indices=control_indices,
+            measurements=PositionMeasurements.isotropic(
+                truth.points[control_indices], 0.01
+            ),
+            roles=[ControlPointRole.CONTROL] * len(control_indices),
+        ),
+    )
 
 
 def _adjusted(
@@ -38,23 +62,9 @@ def _adjusted(
     else:
         mask = ParameterMask.fixing_gauge(truth, fixed_intrinsics=[0])
     start = perturbed(Scene(truth, aerial.observations, mask), seed=3, scale=0.3)
-    priors = None
-    if is_prior_used:
-        priors = Priors(
-            camera_centers=CameraCenterPriors(
-                image_indices=np.arange(truth.image_count),
-                measurements=PositionMeasurements.per_axis(
-                    camera_centers(truth), [0.03, 0.03, 0.05]
-                ),
-            ),
-            control_points=ControlPoints(
-                point_indices=aerial.control_indices,
-                measurements=PositionMeasurements.isotropic(
-                    truth.points[aerial.control_indices], 0.01
-                ),
-                roles=[ControlPointRole.CONTROL] * len(aerial.control_indices),
-            ),
-        )
+    priors = (
+        _georeferencing_priors(truth, aerial.control_indices) if is_prior_used else None
+    )
     result = BundleAdjuster().adjust(start, aerial.observations, mask, priors)
     return truth, result
 
@@ -99,3 +109,47 @@ def test_projected_coordinates_match_local_ones() -> None:
         atol=1e-6,
     )
     np.testing.assert_allclose(projected.residuals, local.residuals, atol=1e-6)
+
+
+class TestStartInAnotherFrame:
+    """An SfM scene in its own frame next to priors 100 km away."""
+
+    def test_unaligned_start_reports_the_deactivated_observations(self) -> None:
+        aerial = make_aerial_scene(0)
+        truth = transformed(aerial.truth, np.zeros(3), 1.0, FAR_OFFSET)
+        mask = ParameterMask.create(truth, fixed_intrinsics=[0])
+        result = BundleAdjuster().adjust(
+            aerial.truth,
+            aerial.observations,
+            mask,
+            _georeferencing_priors(truth, aerial.control_indices),
+        )
+        assert result.termination_reason is TerminationReason.OBSERVATIONS_DEACTIVATED
+        assert not result.termination_reason.is_converged
+        assert np.count_nonzero(result.is_deactivated) > 0.5 * len(result.is_used)
+
+    def test_aligned_start_converges(self) -> None:
+        """A similarity from the scene's camera centers to the fixes aligns the start."""
+        aerial = make_aerial_scene(0)
+        truth = transformed(aerial.truth, np.zeros(3), 1.0, FAR_OFFSET)
+        mask = ParameterMask.create(truth, fixed_intrinsics=[0])
+        start = transformed(
+            perturbed(Scene(aerial.truth, aerial.observations, mask), seed=3),
+            np.array([0.3, -0.2, 1.0]),
+            0.7,
+            np.array([4.0, -2.0, 1.0]),
+        )
+        priors = _georeferencing_priors(truth, aerial.control_indices)
+        assert priors.camera_centers is not None
+        rotation_vector, scale, translation = fit_similarity(
+            camera_centers(start), priors.camera_centers.measurements.positions
+        )
+        aligned = transformed(start, rotation_vector, scale, translation)
+        result = BundleAdjuster().adjust(aligned, aerial.observations, mask, priors)
+        assert result.termination_reason.is_converged
+        assert not np.any(result.is_deactivated)
+        np.testing.assert_allclose(
+            camera_centers(result.reconstruction) - FAR_OFFSET,
+            camera_centers(truth) - FAR_OFFSET,
+            atol=1e-5,
+        )
