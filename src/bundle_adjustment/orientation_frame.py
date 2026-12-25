@@ -21,9 +21,12 @@ class OrientationFrame(Enum):
         accuracies given about the camera axes, such as those of a gimbal.
     WORLD : OrientationFrame
         The error ``R̄ᵀ r`` in the world frame, for accuracies given about world
-        axes, such as the yaw (heading), pitch, and roll accuracies of an IMU in
-        an east-north-up frame, where the heading accuracy is about the
-        vertical.
+        axes, such as the heading accuracy of an IMU about the vertical of an
+        east-north-up frame. Pitch and roll accuracies refer to horizontal axes
+        that turn with the heading, so independent per-axis accuracies about the
+        world axes represent them only when they are equal, the common case;
+        otherwise give the full covariance, rotated into the world by the
+        heading of each prior.
     """
 
     CAMERA = "camera"

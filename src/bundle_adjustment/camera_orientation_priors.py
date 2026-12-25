@@ -110,7 +110,9 @@ class CameraOrientationPriors:
             Standard deviations in radians about the three axes, with shape (3,),
             shared, or (K, 3).
         frame : OrientationFrame, default OrientationFrame.CAMERA
-            Frame of the axes.
+            Frame of the axes. With ``WORLD`` they are the world axes, such as
+            east, north, and up, so IMU pitch and roll accuracies, about axes
+            that turn with the heading, fit only when they are equal.
         loss : RobustLoss or None, default None
             Robust loss; ``None`` for ``TrivialLoss()``.
         """

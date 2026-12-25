@@ -14,7 +14,7 @@
 
 | Linear solver | Reduced camera system | Memory | Suited to |
 | --- | --- | --- | --- |
-| `DENSE_SCHUR` (default) | Formed from covisible block pairs, one in-place Cholesky factorization | C² for C ≈ 6 · images | Local bundle adjustment, global up to about 2,000 images |
+| `DENSE_SCHUR` (default) | Formed from covisible block pairs, one in-place Cholesky factorization | C² for C ≈ 6 · images (+ 3 per lever arm, bias, and scale bar endpoint) | Local bundle adjustment, global up to about 2,000 images |
 | `ITERATIVE_SCHUR` | Applied per observation, conjugate gradients with a `Preconditioner` | Linear in the observations | Larger global problems, well-connected scenes |
 
 | Robust loss | ρ(s) of the squared whitened error s | Effect on outliers |
@@ -185,7 +185,7 @@ difference = result.control_point_residuals.differences[3]
 mahalanobis = difference @ np.linalg.solve(total, difference)  # χ² with 3 degrees
 ```
 
-Without a world frame, as in close-range work, scale bars fix the scale; with the pose of one image fixed, the gauge is then determined:
+Without a world frame, as in close-range work, scale bars fix the scale; with the pose of one image fixed, the gauge is then determined. Each free endpoint adds three unknowns to the reduced camera system, whose dense matrix grows as (6 · images + 3 · endpoints)²: tens of bars cost little, but for hundreds of bars choose `ITERATIVE_SCHUR`, whose memory stays linear:
 
 ```python
 from bundle_adjustment import ScaleBars

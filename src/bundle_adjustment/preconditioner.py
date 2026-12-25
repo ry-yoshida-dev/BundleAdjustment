@@ -7,8 +7,10 @@ class Preconditioner(Enum):
     """
     Block-diagonal preconditioner of the conjugate gradients of ``ITERATIVE_SCHUR``.
 
-    Both invert one block per image pose (6 × 6) and one per intrinsic (its free
-    parameters); they differ in the matrix the blocks come from.
+    Both invert one block per image pose (6 × 6), one per intrinsic (its free
+    parameters), and one 3 × 3 block per auxiliary parameter: estimated lever
+    arms, flight biases, and the endpoints of scale bars. They differ in the
+    matrix the blocks come from.
 
     Attributes
     ----------

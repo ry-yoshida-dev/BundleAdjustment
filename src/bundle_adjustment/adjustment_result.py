@@ -76,7 +76,8 @@ class AdjustmentResult[S: SingleRotation]:
         fewer than two images; ``None`` without control points. Their whitened
         residuals use the measurement covariances alone. A check point's
         residual also carries the error of its triangulation, whose covariance
-        ``BundleAdjuster.covariances`` predicts in ``points``; the Mahalanobis
+        ``BundleAdjuster.covariances`` predicts in ``points``, also for those
+        rejected here, whose residuals are NaN; the Mahalanobis
         distance under the sum of both follows χ² with three degrees of
         freedom for consistent data.
     gauge_dimension : int

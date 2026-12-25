@@ -471,7 +471,9 @@ class BundleAdjuster:
             covariance of each check point is then predicted at its position in
             ``reconstruction`` from its own observations and the covariance of
             the cameras, ``V⁻¹ + V⁻¹ Wᵀ Σ_c W V⁻¹``, NaN where its observations
-            do not determine it. A scale bar that ends at a free point without
+            do not determine it. Check points that ``check_point_parameters``
+            rejects in ``adjust`` still get their prediction, which shows why,
+            such as the large covariance along a narrow triangulation angle. A scale bar that ends at a free point without
             a valid observation or a weighted control point is left out, and
             that point is NaN like any undetermined point. After
             estimating lever arms, pass ``AdjustmentResult.priors``, which

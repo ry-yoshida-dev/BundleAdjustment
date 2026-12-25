@@ -20,7 +20,11 @@ class PriorResiduals:
         where no estimate exists.
     whitened : FloatArray
         ``L · difference`` with ``LᵀL`` the inverse covariance of the measurement,
-        with shape (K, d): standard normal for consistent measurements.
+        with shape (K, d). It accounts for the measurement alone: it is
+        standard normal only when the estimate is much more accurate than the
+        measurement. A check point's residual also carries the error of its
+        triangulation, whose covariance ``BundleAdjuster.covariances`` predicts,
+        so it is tested against the sum of both.
     """
 
     differences: FloatArray
@@ -41,8 +45,9 @@ class PriorResiduals:
         """
         Return each squared whitened residual, the Mahalanobis distance, (K,).
 
-        For consistent measurements and a converged adjustment it follows χ² with
-        at most d degrees of freedom.
+        For consistent measurements, a converged adjustment, and an estimate
+        much more accurate than the measurement, it follows χ² with at most d
+        degrees of freedom.
         """
         return np.sum(self.whitened * self.whitened, axis=1)
 
