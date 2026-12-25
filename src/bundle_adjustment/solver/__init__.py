@@ -12,6 +12,7 @@ from .orientation_prior_terms import OrientationPriorTerms
 from .parameter_layout import (
     AUXILIARY_BLOCK_WIDTH,
     POSE_PARAMETER_COUNT,
+    SIMILARITY_DIMENSION,
     ParameterLayout,
 )
 from .point_elimination import PointElimination
@@ -30,6 +31,7 @@ from .schur_solver import SchurSolver
 __all__ = [
     "AUXILIARY_BLOCK_WIDTH",
     "POSE_PARAMETER_COUNT",
+    "SIMILARITY_DIMENSION",
     "ActiveProblem",
     "BundleState",
     "CameraPriorTerms",

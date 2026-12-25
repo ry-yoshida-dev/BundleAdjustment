@@ -10,12 +10,12 @@ from .bundle_state import BundleState
 from .parameter_layout import (
     AUXILIARY_BLOCK_WIDTH,
     POSE_PARAMETER_COUNT,
+    SIMILARITY_DIMENSION,
     ParameterLayout,
 )
 from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
 
-_SIMILARITY_DIMENSION = 7
 _RANK_TOLERANCE = 1e-6
 _DETERMINED_TOLERANCE = 1e-6
 
@@ -90,24 +90,24 @@ class GaugeFreedom:
         pose_generators = cls._pose_generators(state)
         point_generators = cls._point_generators(state.points)
         auxiliary_count = layout.parameter_auxiliary_count
-        width = _SIMILARITY_DIMENSION + AUXILIARY_BLOCK_WIDTH * auxiliary_count
+        width = layout.gauge_width
         similarity_rows = np.concatenate(
             [
                 pose_generators[~layout.pose_free],
                 point_generators[structure.fixed_points].reshape(
-                    -1, _SIMILARITY_DIMENSION
+                    -1, SIMILARITY_DIMENSION
                 ),
                 point_generators[
                     np.intersect1d(
                         context.point_priors.point_indices,
                         np.union1d(points, layout.system_points),
                     )
-                ].reshape(-1, _SIMILARITY_DIMENSION),
+                ].reshape(-1, SIMILARITY_DIMENSION),
             ]
         )
         fixed = np.concatenate(
             [
-                np.pad(similarity_rows, ((0, 0), (0, width - _SIMILARITY_DIMENSION))),
+                layout.gauge_rows(similarity_rows),
                 context.camera_priors.gauge_rows(state, pose_generators, layout),
                 context.orientation_priors.gauge_rows(state, pose_generators, layout),
                 context.scale_bars.gauge_rows(state, point_generators, layout),
@@ -117,7 +117,7 @@ class GaugeFreedom:
             np.sum(pose_generators**2, axis=(0, 1))
             + np.sum(point_generators**2, axis=(0, 1))
         )
-        auxiliary_norms = np.sqrt(np.sum(fixed[:, _SIMILARITY_DIMENSION:] ** 2, axis=0))
+        auxiliary_norms = np.sqrt(np.sum(fixed[:, SIMILARITY_DIMENSION:] ** 2, axis=0))
         norms = np.concatenate([generator_norms, auxiliary_norms])
         norms = np.where(norms > 0.0, norms, 1.0)
         null_space = np.eye(width)
@@ -131,7 +131,7 @@ class GaugeFreedom:
             largest = float(np.linalg.norm(values, ord=np.inf))
             rank = int(np.count_nonzero(values > _RANK_TOLERANCE * largest))
             null_space = vectors[rank:].T
-        auxiliary_motion = null_space[_SIMILARITY_DIMENSION:].reshape(
+        auxiliary_motion = null_space[SIMILARITY_DIMENSION:].reshape(
             auxiliary_count, AUXILIARY_BLOCK_WIDTH * last_axis_length(null_space)
         )
         is_auxiliary_determined = np.all(
@@ -139,7 +139,7 @@ class GaugeFreedom:
         )
         null_space = null_space / norms[:, np.newaxis]
         dimension = last_axis_length(null_space)
-        similarity = null_space[:_SIMILARITY_DIMENSION]
+        similarity = null_space[:SIMILARITY_DIMENSION]
         camera_basis = np.zeros((layout.system_size, dimension))
         pose_basis = (pose_generators @ similarity) * layout.pose_free[:, :, np.newaxis]
         camera_basis[: layout.pose_size] = pose_basis[layout.posed_images].reshape(
@@ -147,7 +147,7 @@ class GaugeFreedom:
         )
         auxiliary_positions = layout.auxiliary_positions
         camera_basis[auxiliary_positions[:auxiliary_count].ravel()] = null_space[
-            _SIMILARITY_DIMENSION:
+            SIMILARITY_DIMENSION:
         ]
         camera_basis[auxiliary_positions[auxiliary_count:].ravel()] = (
             point_generators[layout.system_points] @ similarity
@@ -167,7 +167,7 @@ class GaugeFreedom:
     def _pose_generators(state: BundleState) -> FloatArray:
         """Return the generators' motion of each pose, with shape (N, 6, 7)."""
         count = len(state.rotations)
-        generators = np.zeros((count, POSE_PARAMETER_COUNT, _SIMILARITY_DIMENSION))
+        generators = np.zeros((count, POSE_PARAMETER_COUNT, SIMILARITY_DIMENSION))
         generators[:, :3, :3] = -state.rotations
         generators[:, 3:, :] = GaugeFreedom._point_generators(state.centers)
         return generators
@@ -176,7 +176,7 @@ class GaugeFreedom:
     def _point_generators(positions: FloatArray) -> FloatArray:
         """Return the generators' motion of world positions, with shape (M, 3, 7)."""
         count = len(positions)
-        generators = np.zeros((count, 3, _SIMILARITY_DIMENSION))
+        generators = np.zeros((count, 3, SIMILARITY_DIMENSION))
         x, y, z = positions[:, 0], positions[:, 1], positions[:, 2]
         # ω × X for ω = e_0, e_1, e_2.
         generators[:, 1, 0] = -z

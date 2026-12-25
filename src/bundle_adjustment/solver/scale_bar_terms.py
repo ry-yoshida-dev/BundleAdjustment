@@ -10,15 +10,13 @@ from ..robust_losses import TrivialLoss
 from ..scale_bars import ScaleBars
 from .bundle_state import BundleState
 from .parameter_layout import (
-    AUXILIARY_BLOCK_WIDTH,
     POSE_PARAMETER_COUNT,
+    SIMILARITY_DIMENSION,
     ParameterLayout,
 )
 from .prior_row_equations import PriorRowEquations
 from .residual_evaluation import ResidualEvaluation
 from .robust_correction import RobustCorrection
-
-_SIMILARITY_DIMENSION = 7
 
 
 @dataclass(frozen=True)
@@ -117,13 +115,12 @@ class ScaleBarTerms:
         """
         jacobians = self.endpoint_jacobians(state)
         is_free = layout.free_points[self.point_indices]
-        motions = np.zeros((self.count, 1, _SIMILARITY_DIMENSION), dtype=np.float64)
+        motions = np.zeros((self.count, 1, SIMILARITY_DIMENSION), dtype=np.float64)
         for end in range(2):
             motions += (
                 jacobians[:, end] @ point_generators[self.point_indices[:, end]]
             ) * is_free[:, end, np.newaxis, np.newaxis]
-        padding = AUXILIARY_BLOCK_WIDTH * layout.parameter_auxiliary_count
-        return np.pad(motions[:, 0, :], ((0, 0), (0, padding)))
+        return layout.gauge_rows(motions[:, 0, :])
 
     def linearize(
         self,

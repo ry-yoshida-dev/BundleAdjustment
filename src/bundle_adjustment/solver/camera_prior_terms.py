@@ -10,7 +10,11 @@ from ..robust_loss import RobustLoss
 from ..robust_losses import TrivialLoss
 from .batched import apply, transposed
 from .bundle_state import BundleState
-from .parameter_layout import AUXILIARY_BLOCK_WIDTH, ParameterLayout
+from .parameter_layout import (
+    AUXILIARY_BLOCK_WIDTH,
+    SIMILARITY_DIMENSION,
+    ParameterLayout,
+)
 from .prior_row_equations import PriorRowEquations
 from .residual_evaluation import ResidualEvaluation
 from .robust_correction import RobustCorrection
@@ -149,16 +153,9 @@ class CameraPriorTerms:
             Rows with shape (3 · K, 7 + 3 · A_p), A_p the auxiliary blocks that
             are not system points.
         """
-        rows = np.zeros(
-            (
-                self.count,
-                3,
-                7 + AUXILIARY_BLOCK_WIDTH * layout.parameter_auxiliary_count,
-            ),
-            dtype=np.float64,
-        )
-        rows[:, :, :7] = (
-            self.pose_jacobians(state) @ pose_generators[self.image_indices]
+        motions = self.pose_jacobians(state) @ pose_generators[self.image_indices]
+        rows = layout.gauge_rows(motions.reshape(-1, SIMILARITY_DIMENSION)).reshape(
+            self.count, 3, layout.gauge_width
         )
         lever_blocks = layout.lever_arm_blocks[self.lever_arm_indices]
         lever_rows = np.flatnonzero(np.greater_equal(lever_blocks, 0))
@@ -186,7 +183,7 @@ class CameraPriorTerms:
     ) -> None:
         """Write the Jacobians of some priors into the columns of their auxiliary blocks."""
         columns = (
-            7
+            SIMILARITY_DIMENSION
             + AUXILIARY_BLOCK_WIDTH * blocks[:, np.newaxis]
             + np.arange(AUXILIARY_BLOCK_WIDTH)
         )

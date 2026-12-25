@@ -14,6 +14,7 @@ from .bundle_state import BundleState
 from .parameter_layout import (
     AUXILIARY_BLOCK_WIDTH,
     POSE_PARAMETER_COUNT,
+    SIMILARITY_DIMENSION,
     ParameterLayout,
 )
 from .prior_row_equations import PriorRowEquations
@@ -114,8 +115,7 @@ class OrientationPriorTerms:
             Auxiliary blocks, which these priors do not depend on.
         """
         motions = self.pose_jacobians(state) @ pose_generators[self.image_indices]
-        padding = AUXILIARY_BLOCK_WIDTH * layout.parameter_auxiliary_count
-        return np.pad(motions, ((0, 0), (0, 0), (0, padding))).reshape(-1, 7 + padding)
+        return layout.gauge_rows(motions.reshape(-1, SIMILARITY_DIMENSION))
 
     def linearize(
         self,

@@ -15,6 +15,9 @@ POSE_PARAMETER_COUNT = 6
 AUXILIARY_BLOCK_WIDTH = 3
 """Parameters of each auxiliary block, such as a lever arm in the camera frame."""
 
+SIMILARITY_DIMENSION = 7
+"""Generators of the similarity of a scene: rotation (3), translation (3), and scale."""
+
 
 @dataclass(frozen=True)
 class ParameterLayout:
@@ -247,6 +250,35 @@ class ParameterLayout:
     def parameter_auxiliary_count(self) -> int:
         """Return the number of auxiliary blocks that are not system points."""
         return self.auxiliary_count - len(self.system_points)
+
+    @property
+    def gauge_width(self) -> int:
+        """
+        Return the columns of the gauge analysis, 7 + 3 · A_p.
+
+        They are the similarity generators, then the auxiliary blocks that are
+        not system points; system points move with the generators.
+        """
+        return (
+            SIMILARITY_DIMENSION
+            + AUXILIARY_BLOCK_WIDTH * self.parameter_auxiliary_count
+        )
+
+    def gauge_rows(self, motions: FloatArray) -> FloatArray:
+        """
+        Return gauge rows of residuals that no auxiliary parameter moves.
+
+        Parameters
+        ----------
+        motions : FloatArray
+            Motion of each residual under the generators, with shape (R, 7).
+
+        Returns
+        -------
+        FloatArray
+            The motions with zero auxiliary columns, (R, ``gauge_width``).
+        """
+        return np.pad(motions, ((0, 0), (0, self.gauge_width - SIMILARITY_DIMENSION)))
 
     @property
     def lever_arm_count(self) -> int:
