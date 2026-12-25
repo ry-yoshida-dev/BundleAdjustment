@@ -308,6 +308,19 @@ class TestCovariancesWithPriors:
             covariance.points, points, rtol=1e-6, atol=1e-8 * largest_magnitude(points)
         )
         if is_lever_arm_estimated:
+            assert covariance.lever_arm_poses is not None
+            pose_count = 6 * scene.truth.image_count
+            expected = (
+                camera[count:, :pose_count]
+                .reshape(3, scene.truth.image_count, 6)
+                .transpose(1, 0, 2)
+            )
+            np.testing.assert_allclose(
+                covariance.lever_arm_poses,
+                expected[np.newaxis],
+                rtol=1e-6,
+                atol=1e-8 * largest_magnitude(camera),
+            )
             assert covariance.lever_arms is not None
             np.testing.assert_allclose(
                 covariance.lever_arms, camera[np.newaxis, count:, count:], rtol=1e-6
@@ -349,6 +362,78 @@ class TestCovariancesWithPriors:
         )
         np.testing.assert_allclose(
             covariance.points, points, rtol=1e-5, atol=1e-7 * largest_magnitude(points)
+        )
+
+    def test_antenna_covariance_matches_monte_carlo(self) -> None:
+        """
+        Poses, lever arm, and their cross-covariance propagate the antenna position.
+
+        The antenna ``C + Rᵀ l`` of an image has the first-order covariance
+        ``J Σ Jᵀ`` over (δ, C, l) with ``J = [Rᵀ [l]×, I, Rᵀ]``, which needs the
+        cross-covariance of the lever arm with the pose.
+        """
+        scene = make_scene(image_count=8, point_count=30, seed=11, target_spread=1.0)
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
+        lever_arm = np.array([0.1, -0.2, 0.05])
+        antennas = antenna_positions(scene.truth, lever_arm)
+        standard_deviation = 0.02
+
+        def priors(positions: FloatArray) -> Priors:
+            return Priors(
+                camera_centers=CameraCenterPriors(
+                    image_indices=np.arange(8),
+                    measurements=PositionMeasurements.isotropic(
+                        positions, standard_deviation
+                    ),
+                    lever_arms=lever_arm,
+                    is_lever_arm_estimated=True,
+                )
+            )
+
+        adjuster = BundleAdjuster()
+        covariance = adjuster.covariances(
+            scene.truth, scene.observations, mask, priors=priors(antennas)
+        )
+        assert covariance.lever_arms is not None
+        assert covariance.lever_arm_poses is not None
+        image = 3
+        rotation = scene.truth.extrinsics[image].rotation_matrix
+        cross = np.cross(lever_arm, np.eye(3)).T
+        jacobian = np.concatenate([rotation.T @ cross, np.eye(3), rotation.T], axis=1)
+        joint = np.zeros((9, 9))
+        joint[:6, :6] = covariance.poses[image]
+        joint[6:, 6:] = covariance.lever_arms[0]
+        cross_block = covariance.lever_arm_poses[0:1, image].reshape(3, 6)
+        joint[6:, :6] = cross_block
+        joint[:6, 6:] = cross_block.T
+        predicted = jacobian @ joint @ jacobian.T
+        without_cross = joint.copy()
+        without_cross[6:, :6] = 0.0
+        without_cross[:6, 6:] = 0.0
+        generator = np.random.default_rng(5)
+        samples: list[FloatArray] = []
+        for _ in range(200):
+            observations = Observations.isotropic(
+                scene.observations.image_indices,
+                scene.observations.point_indices,
+                scene.observations.pixels
+                + generator.normal(0.0, 1.0, scene.observations.pixels.shape),
+            )
+            measured = antennas + generator.normal(
+                0.0, standard_deviation, antennas.shape
+            )
+            result = adjuster.adjust(scene.truth, observations, mask, priors(measured))
+            assert result.lever_arms is not None
+            refined = antenna_positions(
+                result.reconstruction, result.lever_arms[0:1].reshape(3)
+            )
+            samples.append(refined[image : image + 1].reshape(3))
+        empirical = np.cov(np.stack(samples), rowvar=False)
+        np.testing.assert_allclose(
+            np.sqrt(np.diagonal(empirical)), np.sqrt(np.diagonal(predicted)), rtol=0.2
+        )
+        assert not np.allclose(
+            predicted, jacobian @ without_cross @ jacobian.T, rtol=0.2
         )
 
     def test_two_priors_leave_the_rotation_about_their_line(self) -> None:

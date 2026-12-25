@@ -510,6 +510,16 @@ class BundleAdjuster:
                 )
             ),
             biases=self._auxiliary_covariances(camera, layout, layout.bias_blocks),
+            lever_arm_poses=(
+                None
+                if priors is None or priors.camera_centers is None
+                else self._auxiliary_pose_covariances(
+                    camera, layout, layout.lever_arm_blocks, reconstruction.image_count
+                )
+            ),
+            bias_poses=self._auxiliary_pose_covariances(
+                camera, layout, layout.bias_blocks, reconstruction.image_count
+            ),
             variance_factor=factor,
             gauge_dimension=estimation.gauge_dimension,
         )
@@ -598,6 +608,24 @@ class BundleAdjuster:
         covariances[is_free] = camera[
             positions[:, :, np.newaxis], positions[:, np.newaxis, :]
         ]
+        return covariances
+
+    @staticmethod
+    def _auxiliary_pose_covariances(
+        camera: FloatArray, layout: ParameterLayout, blocks: IntegerArray, count: int
+    ) -> FloatArray:
+        """Return the cross-covariance of some auxiliary blocks, −1 for fixed, with each pose, (n, N, 3, 6)."""
+        covariances = np.zeros((len(blocks), count, 3, 6), dtype=np.float64)
+        is_free = np.greater_equal(blocks, 0)
+        rows = layout.auxiliary_positions[blocks[is_free]]
+        columns = 6 * np.arange(len(layout.posed_images))[:, np.newaxis] + np.arange(6)
+        values = camera[
+            rows[:, np.newaxis, :, np.newaxis], columns[np.newaxis, :, np.newaxis, :]
+        ]
+        free_rows = np.flatnonzero(is_free)
+        covariances[free_rows[:, np.newaxis], layout.posed_images[np.newaxis, :]] = (
+            values
+        )
         return covariances
 
     @staticmethod

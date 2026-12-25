@@ -26,7 +26,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 | [invalid_observation_policy.py](invalid_observation_policy.py) | `InvalidObservationPolicy`: deactivation of observations that a step makes invalid |
 | [adjustment_result.py](adjustment_result.py) | `AdjustmentResult`: refined scene, the priors with the refined lever arms and biases, costs, termination, gauge freedom, and residuals of observations and priors |
 | [termination_reason.py](termination_reason.py) | `TerminationReason`: why the solver stopped |
-| [reconstruction_covariance.py](reconstruction_covariance.py) | `ReconstructionCovariance`: covariances of poses, camera centers, intrinsics, points, lever arms, and biases |
+| [reconstruction_covariance.py](reconstruction_covariance.py) | `ReconstructionCovariance`: covariances of poses, camera centers, intrinsics, points, lever arms, and biases, and the cross-covariances of lever arms and biases with the poses |
 | [robust_loss.py](robust_loss.py) | `RobustLoss`: function of the squared whitened error and its derivatives |
 | [robust_losses/](robust_losses/README.md) | Trivial, Huber, soft L1, and Cauchy losses |
 | [solver/](solver/README.md) | Sparsity analysis, linearization, point elimination, linear solvers, and covariance estimation |
