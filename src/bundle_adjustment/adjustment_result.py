@@ -51,8 +51,9 @@ class AdjustmentResult[S: SingleRotation]:
     control_point_residuals : PriorResiduals or None
         Residuals ``X − X̄`` of all control points in their order: weighted ones
         as adjusted, fixed ones zero, and check points as triangulated from the
-        refined cameras, NaN for those seen validly by fewer than two images;
-        ``None`` without control points.
+        refined cameras, NaN for those that fail
+        ``BundleAdjuster.check_point_parameters``, such as those seen validly by
+        fewer than two images; ``None`` without control points.
     gauge_dimension : int
         Number of similarity degrees of freedom of the scene that neither the
         fixed parameters nor the priors determine, at the refined scene: 0 when

@@ -1,6 +1,7 @@
 from .adjustment_result import AdjustmentResult
 from .bundle_adjuster import BundleAdjuster
 from .camera_center_priors import CameraCenterPriors
+from .check_point_parameters import CheckPointParameters
 from .control_point_role import ControlPointRole
 from .control_points import ControlPoints
 from .covariance_matrices import CovarianceMatrices
@@ -24,6 +25,7 @@ __all__ = [
     "BundleAdjuster",
     "CameraCenterPriors",
     "CauchyLoss",
+    "CheckPointParameters",
     "ControlPointRole",
     "ControlPoints",
     "CovarianceMatrices",

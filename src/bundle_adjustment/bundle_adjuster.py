@@ -9,6 +9,7 @@ from camera_parameter import DerivativeMethod
 from rotation import SingleRotation
 
 from .adjustment_result import AdjustmentResult
+from .check_point_parameters import CheckPointParameters
 from .control_points import ControlPoints
 from .invalid_observation_policy import InvalidObservationPolicy
 from .linear_solver import LinearSolver
@@ -32,6 +33,7 @@ from .solver import (
     PointElimination,
     PointPriorTerms,
     ProblemContext,
+    RayTriangulation,
     SchurSolver,
 )
 from .solver.batched import apply
@@ -39,6 +41,7 @@ from .solver.schur_solvers import DenseSchurSolver, IterativeSchurSolver
 from .termination_reason import TerminationReason
 
 _DEFAULT_LOSS = TrivialLoss()
+_DEFAULT_CHECK_POINT_PARAMETERS = CheckPointParameters()
 _MIN_DAMPING = 1e-12
 _MAX_DAMPING = 1e16
 
@@ -105,6 +108,8 @@ class BundleAdjuster:
         How camera models differentiate their projections.
     min_gain_ratio : float, default 1e-3
         Smallest gain ratio of an accepted step.
+    check_point_parameters : CheckPointParameters, default CheckPointParameters()
+        When a check point triangulated after the adjustment counts as determined.
 
     Raises
     ------
@@ -130,6 +135,7 @@ class BundleAdjuster:
     )
     derivative_method: DerivativeMethod = DerivativeMethod.ANALYTIC
     min_gain_ratio: float = 1e-3
+    check_point_parameters: CheckPointParameters = _DEFAULT_CHECK_POINT_PARAMETERS
 
     def __post_init__(self) -> None:
         """Validate the settings."""
@@ -182,9 +188,10 @@ class BundleAdjuster:
         used; once they determine the similarity of the scene, the mask should not
         fix the gauge. Fixed control points are moved to their measured positions
         and fixed. Check points and their observations are left out; afterwards
-        each check point seen validly by at least two images is triangulated from
-        the refined cameras, with the cameras fixed, and its observations keep
-        ``is_used`` false.
+        each check point is triangulated linearly from its rays through the
+        refined cameras and refined by its reprojection errors with the cameras
+        fixed, its observations keeping ``is_used`` false, and screened by
+        ``check_point_parameters``.
 
         Parameters
         ----------
@@ -569,22 +576,42 @@ class BundleAdjuster:
         """
         Triangulate the check points from the refined cameras, which stay fixed.
 
-        The reprojection errors of the check points' observations in ``residuals``
-        are replaced by those after the triangulation.
+        Each check point starts from the linear triangulation of its rays, since
+        its input position may lie far from them once the priors have moved the
+        scene, and is then refined by its reprojection errors. The reprojection
+        errors of the check points' observations in ``residuals`` are replaced by
+        those after the triangulation.
 
         Returns
         -------
         tuple[Reconstruction, BoolArray]
             The scene with the triangulated check points, and whether each check
-            point was seen validly by at least two images, (G_c,).
+            point passes ``check_point_parameters``, (G_c,).
         """
+        parameters = self.check_point_parameters
         check_points = control_points.point_indices[control_points.is_excluded]
+        count = len(check_points)
         rows = np.flatnonzero(is_excluded)
         subset = Observations(
             image_indices=observations.image_indices[rows],
             point_indices=observations.point_indices[rows],
             pixels=observations.pixels[rows],
             covariances=observations.covariances[rows],
+        )
+        key_of_point = np.full(reconstruction.point_count, -1, dtype=np.int64)
+        key_of_point[check_points] = np.arange(count)
+        keys = key_of_point[subset.point_indices]
+        origin = self._world_origin(reconstruction, None)
+        state = BundleState.from_reconstruction(reconstruction, None, origin)
+        rays = RayTriangulation.unproject(state, subset.image_indices, subset.pixels)
+        seeds, is_seeded = rays.midpoints(keys, count)
+        points = np.array(reconstruction.points)
+        points[check_points[is_seeded]] = seeds[is_seeded] + origin
+        seeded = Reconstruction(
+            intrinsics=reconstruction.intrinsics,
+            extrinsics=reconstruction.extrinsics,
+            intrinsic_indices=reconstruction.intrinsic_indices,
+            points=points,
         )
         free_points = np.zeros(reconstruction.point_count, dtype=np.bool_)
         free_points[check_points] = True
@@ -597,12 +624,28 @@ class BundleAdjuster:
             ],
             points=free_points,
         )
-        result = self.adjust(reconstruction, subset, mask)
+        result = self.adjust(seeded, subset, mask)
         residuals[rows] = result.residuals
-        view_counts = np.bincount(
-            subset.point_indices[result.is_used], minlength=reconstruction.point_count
+        used = np.flatnonzero(result.is_used)
+        view_counts = np.bincount(keys[used], minlength=count)
+        errors = np.linalg.norm(
+            apply(subset.whitening_matrices[used], result.residuals[used]), axis=1
         )
-        return result.reconstruction, view_counts[check_points] >= 2
+        largest_errors = np.zeros(count, dtype=np.float64)
+        np.maximum.at(largest_errors, keys[used], errors)
+        refined = result.reconstruction
+        angles = RayTriangulation.largest_angles(
+            refined.points[check_points] - origin,
+            state.centers[subset.image_indices[used]],
+            keys[used],
+            count,
+        )
+        is_determined = (
+            (view_counts >= parameters.min_view_count)
+            & (angles >= parameters.min_triangulation_angle)
+            & (largest_errors <= parameters.max_reprojection_error)
+        )
+        return refined, is_determined
 
     @staticmethod
     def _control_point_residuals[S: SingleRotation](

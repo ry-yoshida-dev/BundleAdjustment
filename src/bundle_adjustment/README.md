@@ -15,6 +15,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 | [camera_center_priors.py](camera_center_priors.py) | `CameraCenterPriors`: measured camera centers with a fixed or estimated lever arm |
 | [control_points.py](control_points.py) | `ControlPoints`: points with measured positions and their roles |
 | [control_point_role.py](control_point_role.py) | `ControlPointRole`: weighted, fixed, or check point |
+| [check_point_parameters.py](check_point_parameters.py) | `CheckPointParameters`: view count, triangulation angle, and reprojection error a triangulated check point must meet |
 | [position_measurements.py](position_measurements.py) | `PositionMeasurements`: measured world positions with their covariances |
 | [prior_residuals.py](prior_residuals.py) | `PriorResiduals`: metric and whitened residuals of position priors |
 | [parameter_mask.py](parameter_mask.py) | `ParameterMask`: free, fixed, and tied parameters, and fixing of the gauge |

@@ -9,7 +9,9 @@ from rotation import RotationMatrix
 
 from bundle_adjustment import (
     BundleAdjuster,
+    CameraCenterPriors,
     CauchyLoss,
+    CheckPointParameters,
     ControlPointRole,
     ControlPoints,
     LinearSolver,
@@ -21,7 +23,12 @@ from bundle_adjustment import (
     RobustLoss,
     TrivialLoss,
 )
-from bundle_adjustment.solver import ParameterLayout, PointElimination
+from bundle_adjustment.solver import (
+    BundleState,
+    ParameterLayout,
+    PointElimination,
+    RayTriangulation,
+)
 
 from .conftest import (
     FIXED_DISTORTION,
@@ -371,6 +378,131 @@ class TestAdjustment:
             dense.control_point_residuals.differences,
             atol=1e-6,
         )
+
+
+class TestCheckPointTriangulation:
+    """Check points start from their rays through the refined cameras and are screened."""
+
+    @staticmethod
+    def _georeferenced(
+        scene: Scene,
+        start: Reconstruction[RotationMatrix],
+        parameters: CheckPointParameters | None = None,
+        observations: Observations | None = None,
+    ) -> FloatArray:
+        """Return the check point differences after georeferencing ``start`` by all cameras."""
+        priors = Priors(
+            camera_centers=CameraCenterPriors(
+                image_indices=np.arange(scene.truth.image_count),
+                measurements=PositionMeasurements.isotropic(
+                    camera_centers(scene.truth), 0.01
+                ),
+            ),
+            control_points=_control_points(scene.truth, [5, 6, 7], [CHECK] * 3),
+        )
+        adjuster = BundleAdjuster(
+            check_point_parameters=(
+                CheckPointParameters() if parameters is None else parameters
+            )
+        )
+        mask = ParameterMask.create(scene.truth, fixed_intrinsics=[0, 1])
+        result = adjuster.adjust(
+            start,
+            scene.observations if observations is None else observations,
+            mask,
+            priors,
+        )
+        residuals = result.control_point_residuals
+        assert residuals is not None
+        return residuals.differences
+
+    def test_scene_moved_far_by_the_priors(self) -> None:
+        """The input check points lie far from the rays once the priors move the scene."""
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        start = transformed(scene.truth, np.zeros(3), 1.0, np.array([10.0, 0.0, 0.0]))
+        differences = self._georeferenced(scene, start)
+        np.testing.assert_allclose(differences, 0.0, atol=1e-6)
+
+    def test_rejects_a_small_triangulation_angle(self) -> None:
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        observations = scene.observations
+        angles = RayTriangulation.largest_angles(
+            scene.truth.points,
+            camera_centers(scene.truth)[observations.image_indices],
+            observations.point_indices,
+            scene.truth.point_count,
+        )
+        threshold = float(np.mean(angles[[6, 7]]))
+        assert angles[5] < threshold < float(np.pi)
+        strict = CheckPointParameters(min_triangulation_angle=threshold)
+        differences = self._georeferenced(scene, scene.truth, strict)
+        np.testing.assert_array_equal(
+            np.isnan(differences[:, 0]), angles[[5, 6, 7]] < threshold
+        )
+
+    def test_rejects_a_large_reprojection_error(self) -> None:
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        observations = scene.observations
+        pixels = np.array(observations.pixels)
+        pixels[np.flatnonzero(np.equal(observations.point_indices, 6))[0]] += 40.0
+        misplaced = Observations(
+            image_indices=observations.image_indices,
+            point_indices=observations.point_indices,
+            pixels=pixels,
+        )
+        differences = self._georeferenced(scene, scene.truth, None, misplaced)
+        assert np.all(np.isfinite(differences[[0, 2]]))
+        assert np.all(np.isnan(differences[1:2]))
+        lenient = CheckPointParameters(max_reprojection_error=1e6)
+        lenient_differences = self._georeferenced(
+            scene, scene.truth, lenient, misplaced
+        )
+        assert np.all(np.isfinite(lenient_differences))
+
+    def test_rejects_too_few_views(self) -> None:
+        scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
+        views = int(np.max(np.bincount(scene.observations.point_indices)))
+        strict = CheckPointParameters(min_view_count=views + 1)
+        assert np.all(np.isnan(self._georeferenced(scene, scene.truth, strict)))
+
+    def test_linear_triangulation_is_exact(self, scene: Scene) -> None:
+        observations = scene.observations
+        state = BundleState.from_reconstruction(scene.truth)
+        rays = RayTriangulation.unproject(
+            state, observations.image_indices, observations.pixels
+        )
+        points, is_determined = rays.midpoints(
+            observations.point_indices, scene.truth.point_count
+        )
+        assert np.all(is_determined)
+        np.testing.assert_allclose(points, scene.truth.points, atol=1e-9)
+
+    def test_parallel_rays_are_undetermined(self) -> None:
+        directions = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
+        rays = RayTriangulation(
+            origins=np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 0.0]]),
+            directions=directions,
+            is_valid=np.array([True, True, False]),
+        )
+        _, is_determined = rays.midpoints(np.array([0, 0, 0]), 1)
+        assert not np.any(is_determined)
+
+    def test_largest_angles(self) -> None:
+        angles = RayTriangulation.largest_angles(
+            np.zeros((2, 3)),
+            np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 1.0, 0.0], [1, 0, 0]]),
+            np.array([0, 0, 0, 1]),
+            2,
+        )
+        np.testing.assert_allclose(angles, [0.75 * np.pi, 0.0])
+
+    def test_rejects_invalid_parameters(self) -> None:
+        with pytest.raises(ValueError, match="view count"):
+            _ = CheckPointParameters(min_view_count=1)
+        with pytest.raises(ValueError, match="triangulation angle"):
+            _ = CheckPointParameters(min_triangulation_angle=-0.1)
+        with pytest.raises(ValueError, match="reprojection error"):
+            _ = CheckPointParameters(max_reprojection_error=0.0)
 
 
 class TestCovariances:

@@ -159,6 +159,8 @@ result = adjuster.adjust(
 check_error = result.control_point_residuals.distances[3]
 ```
 
+Check points are triangulated from the refined cameras afterwards; those that `CheckPointParameters` (views, triangulation angle, reprojection error) reject are NaN.
+
 For large global problems, choose the iterative solver:
 
 ```python

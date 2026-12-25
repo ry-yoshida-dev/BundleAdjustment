@@ -19,6 +19,7 @@ from .point_prior_terms import PointPriorTerms
 from .prior_evaluation import PriorEvaluation
 from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
+from .ray_triangulation import RayTriangulation
 from .residual_evaluation import ResidualEvaluation
 from .robust_correction import RobustCorrection
 from .schur_solver import SchurSolver
@@ -43,6 +44,7 @@ __all__ = [
     "PriorEvaluation",
     "ProblemContext",
     "ProblemStructure",
+    "RayTriangulation",
     "ResidualEvaluation",
     "RobustCorrection",
     "SchurSolver",
