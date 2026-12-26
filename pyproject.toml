@@ -24,10 +24,10 @@ classifiers = [
 dependencies = [
     "numpy>=2.2",
     "scipy>=1.14",
-    "array-type @ git+https://github.com/ry-yoshida-dev/ArrayType.git",
-    "rotation @ git+https://github.com/ry-yoshida-dev/Rotation.git",
-    "handedness-rotation @ git+https://github.com/ry-yoshida-dev/HandednessRotation.git@v0.1.0",
-    "camera-parameter @ git+https://github.com/ry-yoshida-dev/CameraParameter.git@v0.3.1",
+    "array-type>=0.1.0",
+    "rotation>=0.1.0",
+    "handedness-rotation>=0.1.1",
+    "camera-parameter>=0.3.2",
 ]
 
 [project.urls]
@@ -42,6 +42,17 @@ bundle_adjustment = ["py.typed"]
 
 [tool.uv]
 exclude-newer = "7 days"
+exclude-newer-package = {array-type = false, camera-parameter = false, cartesian-axis-3d = false, handedness-rotation = false, rotation = false, units = false}
+
+[[tool.uv.index]]
+name = "ry-yoshida-dev"
+url = "https://ry-yoshida-dev.github.io/python-index/simple/"
+
+[tool.uv.sources]
+array-type = {index = "ry-yoshida-dev"}
+camera-parameter = {index = "ry-yoshida-dev"}
+handedness-rotation = {index = "ry-yoshida-dev"}
+rotation = {index = "ry-yoshida-dev"}
 
 [dependency-groups]
 dev = [
