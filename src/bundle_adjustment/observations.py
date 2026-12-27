@@ -7,7 +7,7 @@ import numpy.typing as npt
 from array_type import FloatArray, IntegerArray
 from rotation import SingleRotation
 
-from .covariance_matrices import CovarianceMatrices
+from .covariance_whitener import CovarianceWhitener
 from .reconstruction import Reconstruction
 
 
@@ -61,7 +61,7 @@ class Observations:
         point_indices = Reconstruction.index_vector(
             self.point_indices, count, "point indices"
         )
-        covariances = CovarianceMatrices.validated(
+        covariances = CovarianceWhitener.validated(
             self.covariances, count, 2, "covariances"
         )
         for array in (image_indices, point_indices, pixels):
@@ -119,7 +119,7 @@ class Observations:
 
         ``L @ residual`` has the identity covariance.
         """
-        return CovarianceMatrices.whitening(self.covariances)
+        return CovarianceWhitener.whitening(self.covariances)
 
     def validate_for[S: SingleRotation](
         self, reconstruction: Reconstruction[S]

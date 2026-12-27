@@ -5,7 +5,7 @@ from .camera_orientation_priors import CameraOrientationPriors
 from .check_point_parameters import CheckPointParameters
 from .control_point_role import ControlPointRole
 from .control_points import ControlPoints
-from .covariance_matrices import CovarianceMatrices
+from .covariance_whitener import CovarianceWhitener
 from .intrinsic_tie import IntrinsicTie
 from .invalid_observation_policy import InvalidObservationPolicy
 from .linear_solver import LinearSolver
@@ -32,7 +32,7 @@ __all__ = [
     "CheckPointParameters",
     "ControlPointRole",
     "ControlPoints",
-    "CovarianceMatrices",
+    "CovarianceWhitener",
     "HuberLoss",
     "IntrinsicTie",
     "InvalidObservationPolicy",

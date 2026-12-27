@@ -10,11 +10,11 @@ from .batched import apply, transposed
 from .gauge_freedom import GaugeFreedom
 from .keyed_sum import KeyedSum
 from .normal_equations import NormalEquations
-from .point_elimination import PointElimination
+from .reduced_camera_system import ReducedCameraSystem
 
 
 @dataclass(frozen=True)
-class CovarianceEstimation:
+class CovarianceBlocks:
     """
     Blocks of the inverse normal matrix: all camera parameters and each point.
 
@@ -57,7 +57,7 @@ class CovarianceEstimation:
     @classmethod
     def compute(
         cls, equations: NormalEquations, gauge: GaugeFreedom, rank_tolerance: float
-    ) -> CovarianceEstimation:
+    ) -> CovarianceBlocks:
         """
         Invert the normal matrix blockwise.
 
@@ -80,18 +80,18 @@ class CovarianceEstimation:
             equations.point_matrices, rank_tolerance
         )
         is_pinned = equations.layout.is_pinned
-        elimination = PointElimination.with_inverse(
+        system = ReducedCameraSystem.with_inverse(
             equations, inverse_points, is_pinned.astype(np.float64)
         )
-        camera = cls._camera_inverse(elimination, gauge, rank_tolerance)
+        camera = cls._camera_inverse(system, gauge, rank_tolerance)
         points: FloatArray = (
             inverse_points
-            + inverse_points @ cls.coupled(elimination, camera) @ inverse_points
+            + inverse_points @ cls.coupled(system, camera) @ inverse_points
         )
         is_determined = ~np.any(is_null, axis=1)
         if gauge.dimension > 0:
             camera, points = cls._projected(
-                elimination, camera, points, gauge, is_determined
+                system, camera, points, gauge, is_determined
             )
         camera[is_pinned] = 0.0
         camera[:, is_pinned] = 0.0
@@ -136,14 +136,14 @@ class CovarianceEstimation:
 
     @staticmethod
     def _camera_inverse(
-        elimination: PointElimination, gauge: GaugeFreedom, rank_tolerance: float
+        system: ReducedCameraSystem, gauge: GaugeFreedom, rank_tolerance: float
     ) -> FloatArray:
         """Return a generalized inverse of S, its inverse when the gauge is fixed."""
-        size = elimination.size
+        size = system.size
         matrix = np.zeros((size, size), dtype=np.float64)
         if size == 0:
             return matrix
-        elimination.write_upper(matrix)
+        system.write_upper(matrix)
         diagonal = np.diagonal(matrix).copy()
         scales = 1.0 / np.sqrt(np.where(diagonal > 0.0, diagonal, 1.0))
         matrix *= scales[:, np.newaxis]
@@ -174,9 +174,9 @@ class CovarianceEstimation:
         return upper * scales[:, np.newaxis] * scales[np.newaxis, :]
 
     @staticmethod
-    def coupled(elimination: PointElimination, camera: FloatArray) -> FloatArray:
+    def coupled(system: ReducedCameraSystem, camera: FloatArray) -> FloatArray:
         """Return ``W_jᵀ Σ_c W_j`` of each eliminated point, with shape (P_e, 3, 3)."""
-        equations = elimination.equations
+        equations = system.equations
         structure = equations.structure
         groups = structure.groups
         coupled = np.zeros((structure.point_count, 3, 3), dtype=np.float64)
@@ -214,7 +214,7 @@ class CovarianceEstimation:
 
     @staticmethod
     def _projected(
-        elimination: PointElimination,
+        system: ReducedCameraSystem,
         camera: FloatArray,
         points: FloatArray,
         gauge: GaugeFreedom,
@@ -227,7 +227,7 @@ class CovarianceEstimation:
         blocks of ``P G P`` with ``P = I − Q Qᵀ`` are
         ``G − Q Mᵀ − M Qᵀ + Q (Qᵀ M) Qᵀ``.
         """
-        size = elimination.size
+        size = system.size
         point_basis = gauge.point_basis * is_determined[:, np.newaxis, np.newaxis]
         stacked = np.concatenate(
             [gauge.camera_basis, point_basis.reshape(-1, gauge.dimension)]
@@ -240,12 +240,12 @@ class CovarianceEstimation:
         for column in range(gauge.dimension):
             point_column = point_bases[:, :, column]
             camera_image = camera @ (
-                camera_basis[:, column] - elimination.camera_transfer(point_column)
+                camera_basis[:, column] - system.camera_transfer(point_column)
             )
             camera_images[:, column] = camera_image
             point_images[:, :, column] = apply(
-                elimination.inverse_points,
-                point_column - elimination.point_transfer(camera_image),
+                system.inverse_points,
+                point_column - system.point_transfer(camera_image),
             )
         dimension = gauge.dimension
         overlap = camera_basis.T @ camera_images + point_bases.reshape(

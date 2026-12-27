@@ -11,7 +11,7 @@ from .parameter_layout import POSE_PARAMETER_COUNT
 
 
 @dataclass(frozen=True)
-class PointElimination:
+class ReducedCameraSystem:
     """
     The reduced camera system after eliminating the points from damped normal equations.
 
@@ -41,7 +41,7 @@ class PointElimination:
     diagonal_addition: FloatArray
 
     @classmethod
-    def damped(cls, equations: NormalEquations, damping: float) -> PointElimination:
+    def damped(cls, equations: NormalEquations, damping: float) -> ReducedCameraSystem:
         """Eliminate the points from the equations damped by ``damping``."""
         matrices = np.array(equations.point_matrices)
         diagonal = np.arange(3)
@@ -58,7 +58,7 @@ class PointElimination:
         equations: NormalEquations,
         inverse_points: FloatArray,
         diagonal_addition: FloatArray,
-    ) -> PointElimination:
+    ) -> ReducedCameraSystem:
         """
         Eliminate the points with given inverses of their blocks.
 

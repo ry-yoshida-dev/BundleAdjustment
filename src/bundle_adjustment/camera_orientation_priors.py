@@ -8,7 +8,7 @@ import numpy.typing as npt
 from array_type import FloatArray, IntegerArray
 from rotation import SingleRotation
 
-from .covariance_matrices import CovarianceMatrices
+from .covariance_whitener import CovarianceWhitener
 from .orientation_frame import OrientationFrame
 from .reconstruction import Reconstruction
 from .robust_loss import RobustLoss
@@ -79,7 +79,7 @@ class CameraOrientationPriors:
         determinants = cast(FloatArray, np.linalg.det(rotations))
         if np.any(np.less_equal(determinants, 0.0)):
             raise ValueError("Invalid rotations: must have determinant one.")
-        covariances = CovarianceMatrices.validated(
+        covariances = CovarianceWhitener.validated(
             self.covariances, count, 3, "orientation covariances"
         )
         image_indices.setflags(write=False)
@@ -135,7 +135,7 @@ class CameraOrientationPriors:
     @property
     def whitening_matrices(self) -> FloatArray:
         """Return matrices L with ``LᵀL`` the inverse covariance, with shape (K, 3, 3)."""
-        return CovarianceMatrices.whitening(self.covariances)
+        return CovarianceWhitener.whitening(self.covariances)
 
     def validate_for[S: SingleRotation](
         self, reconstruction: Reconstruction[S]

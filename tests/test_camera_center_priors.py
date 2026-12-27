@@ -24,7 +24,7 @@ from bundle_adjustment import (
     TerminationReason,
     TrivialLoss,
 )
-from bundle_adjustment.solver import PointElimination
+from bundle_adjustment.solver import ReducedCameraSystem
 from bundle_adjustment.solver.schur_solvers import DenseSchurSolver
 
 from .conftest import (
@@ -162,23 +162,23 @@ class TestLinearization:
         dense, _ = _prior_problem(loss, is_lever_arm_estimated)
         damping = 1e-3
         schur, right_side = dense.schur_complement(damping)
-        elimination = PointElimination.damped(dense.problem.equations, damping)
+        system = ReducedCameraSystem.damped(dense.problem.equations, damping)
         formed = np.zeros((dense.system_size, dense.system_size))
-        elimination.write_upper(formed)
+        system.write_upper(formed)
         upper = np.triu(formed)
         symmetric = upper + np.triu(upper, 1).T
         scale = largest_magnitude(schur)
         np.testing.assert_allclose(symmetric, schur, rtol=1e-9, atol=1e-11 * scale)
         np.testing.assert_allclose(
-            elimination.reduced_gradient(), right_side, rtol=1e-9, atol=1e-11 * scale
+            system.reduced_gradient(), right_side, rtol=1e-9, atol=1e-11 * scale
         )
         vector = np.random.default_rng(0).normal(size=dense.system_size)
         np.testing.assert_allclose(
-            elimination.multiply(vector), schur @ vector, rtol=1e-9, atol=1e-9 * scale
+            system.multiply(vector), schur @ vector, rtol=1e-9, atol=1e-9 * scale
         )
         groups = dense.problem.structure.groups
         for group, blocks in zip(
-            groups, elimination.diagonal_blocks(is_schur_complement=True), strict=True
+            groups, system.diagonal_blocks(is_schur_complement=True), strict=True
         ):
             rows = group.positions[:, :, np.newaxis]
             columns = group.positions[:, np.newaxis, :]
@@ -211,8 +211,8 @@ class TestLinearization:
     ) -> None:
         dense, _ = _prior_problem(loss, is_lever_arm_estimated)
         schur, right_side = dense.schur_complement(1e-4)
-        elimination = PointElimination.damped(dense.problem.equations, 1e-4)
-        step = DenseSchurSolver.create(dense.system_size).solve(elimination)
+        system = ReducedCameraSystem.damped(dense.problem.equations, 1e-4)
+        step = DenseSchurSolver.create(dense.system_size).solve(system)
         assert step is not None
         expected = np.linalg.solve(schur, right_side)
         np.testing.assert_allclose(

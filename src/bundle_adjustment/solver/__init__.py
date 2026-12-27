@@ -3,11 +3,12 @@ from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
 from .check_point_covariance import CheckPointCovariance
 from .constrained_scene import ConstrainedScene
-from .covariance_estimation import CovarianceEstimation
+from .covariance_blocks import CovarianceBlocks
 from .gauge_freedom import GaugeFreedom
 from .intrinsic_parameterization import IntrinsicParameterization
 from .linearization import Linearization
 from .normal_equations import NormalEquations
+from .observation_world_rays import ObservationWorldRays
 from .orientation_prior_terms import OrientationPriorTerms
 from .parameter_layout import (
     AUXILIARY_BLOCK_WIDTH,
@@ -15,14 +16,13 @@ from .parameter_layout import (
     SIMILARITY_DIMENSION,
     ParameterLayout,
 )
-from .point_elimination import PointElimination
 from .point_prior_equations import PointPriorEquations
 from .point_prior_terms import PointPriorTerms
 from .prior_evaluation import PriorEvaluation
 from .prior_row_equations import PriorRowEquations
 from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
-from .ray_triangulation import RayTriangulation
+from .reduced_camera_system import ReducedCameraSystem
 from .residual_evaluation import ResidualEvaluation
 from .robust_correction import RobustCorrection
 from .scale_bar_terms import ScaleBarTerms
@@ -37,21 +37,21 @@ __all__ = [
     "CameraPriorTerms",
     "CheckPointCovariance",
     "ConstrainedScene",
-    "CovarianceEstimation",
+    "CovarianceBlocks",
     "GaugeFreedom",
     "IntrinsicParameterization",
     "Linearization",
     "NormalEquations",
     "ParameterLayout",
     "OrientationPriorTerms",
-    "PointElimination",
+    "ReducedCameraSystem",
     "PointPriorEquations",
     "PointPriorTerms",
     "PriorEvaluation",
     "PriorRowEquations",
     "ProblemContext",
     "ProblemStructure",
-    "RayTriangulation",
+    "ObservationWorldRays",
     "ResidualEvaluation",
     "RobustCorrection",
     "ScaleBarTerms",

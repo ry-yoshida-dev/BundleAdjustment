@@ -8,11 +8,11 @@ from array_type import BoolArray, FloatArray, IntegerArray
 from .active_problem import ActiveProblem
 from .bundle_state import BundleState
 from .camera_prior_terms import CameraPriorTerms
-from .covariance_estimation import CovarianceEstimation
+from .covariance_blocks import CovarianceBlocks
 from .orientation_prior_terms import OrientationPriorTerms
-from .point_elimination import PointElimination
 from .point_prior_terms import PointPriorTerms
 from .problem_context import ProblemContext
+from .reduced_camera_system import ReducedCameraSystem
 from .scale_bar_terms import ScaleBarTerms
 
 
@@ -88,19 +88,17 @@ class CheckPointCovariance:
             check_context, state, is_active, evaluation, rows
         )
         equations = problem.equations
-        inverse_points, is_null = CovarianceEstimation.inverse_point_blocks(
+        inverse_points, is_null = CovarianceBlocks.inverse_point_blocks(
             equations.point_matrices, rank_tolerance
         )
-        elimination = PointElimination.with_inverse(
+        system = ReducedCameraSystem.with_inverse(
             equations,
             inverse_points,
             check_context.layout.is_pinned.astype(np.float64),
         )
         covariances = (
             inverse_points
-            + inverse_points
-            @ CovarianceEstimation.coupled(elimination, camera)
-            @ inverse_points
+            + inverse_points @ CovarianceBlocks.coupled(system, camera) @ inverse_points
         )
         covariances[np.any(is_null, axis=1)] = np.nan
         return cls(points=problem.structure.points, covariances=covariances)

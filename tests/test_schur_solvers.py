@@ -7,7 +7,7 @@ import pytest
 from array_type import FloatArray
 
 from bundle_adjustment import BundleAdjuster, CauchyLoss, LinearSolver, Preconditioner
-from bundle_adjustment.solver import PointElimination
+from bundle_adjustment.solver import ReducedCameraSystem
 from bundle_adjustment.solver.schur_solvers import (
     DenseSchurSolver,
     IterativeSchurSolver,
@@ -33,8 +33,8 @@ def test_dense_solves_the_reduced_system(damping: float) -> None:
     dense = _problem()
     schur, right_side = dense.schur_complement(damping)
     expected = np.linalg.solve(schur, right_side)
-    elimination = PointElimination.damped(dense.problem.equations, damping)
-    step = DenseSchurSolver.create(dense.system_size).solve(elimination)
+    system = ReducedCameraSystem.damped(dense.problem.equations, damping)
+    step = DenseSchurSolver.create(dense.system_size).solve(system)
     assert step is not None
     np.testing.assert_allclose(
         step, expected, rtol=1e-8, atol=1e-10 * largest_magnitude(expected)
@@ -54,9 +54,9 @@ def test_iterative_agrees_with_dense(
     curvature resolves it.
     """
     dense = _problem()
-    elimination = PointElimination.damped(dense.problem.equations, damping)
-    direct = DenseSchurSolver.create(dense.system_size).solve(elimination)
-    iterative = IterativeSchurSolver(preconditioner, 1e-14, 2000).solve(elimination)
+    system = ReducedCameraSystem.damped(dense.problem.equations, damping)
+    direct = DenseSchurSolver.create(dense.system_size).solve(system)
+    iterative = IterativeSchurSolver(preconditioner, 1e-14, 2000).solve(system)
     assert direct is not None and iterative is not None
     schur, right_side = dense.schur_complement(damping)
 
@@ -72,10 +72,8 @@ def test_iterative_agrees_with_dense(
 def test_loose_forcing_tolerance_stops_early() -> None:
     """The inexact step still decreases the quadratic model."""
     dense = _problem()
-    elimination = PointElimination.damped(dense.problem.equations, 1e-4)
-    loose = IterativeSchurSolver(Preconditioner.SCHUR_JACOBI, 0.5, 500).solve(
-        elimination
-    )
+    system = ReducedCameraSystem.damped(dense.problem.equations, 1e-4)
+    loose = IterativeSchurSolver(Preconditioner.SCHUR_JACOBI, 0.5, 500).solve(system)
     assert loose is not None
     schur, right_side = dense.schur_complement(1e-4)
     assert 0.5 * loose @ schur @ loose - right_side @ loose < 0.0

@@ -25,9 +25,9 @@ from bundle_adjustment import (
 )
 from bundle_adjustment.solver import (
     BundleState,
+    ObservationWorldRays,
     ParameterLayout,
-    PointElimination,
-    RayTriangulation,
+    ReducedCameraSystem,
 )
 
 from .conftest import (
@@ -140,21 +140,21 @@ class TestLinearization:
         dense = _control_problem(loss)
         damping = 1e-3
         schur, right_side = dense.schur_complement(damping)
-        elimination = PointElimination.damped(dense.problem.equations, damping)
+        system = ReducedCameraSystem.damped(dense.problem.equations, damping)
         formed = np.zeros((dense.system_size, dense.system_size))
-        elimination.write_upper(formed)
+        system.write_upper(formed)
         upper = np.triu(formed)
         scale = largest_magnitude(schur)
         np.testing.assert_allclose(
             upper + np.triu(upper, 1).T, schur, rtol=1e-9, atol=1e-11 * scale
         )
         np.testing.assert_allclose(
-            elimination.reduced_gradient(), right_side, rtol=1e-9, atol=1e-11 * scale
+            system.reduced_gradient(), right_side, rtol=1e-9, atol=1e-11 * scale
         )
         step = np.linalg.solve(schur, right_side)
         full = np.linalg.solve(dense.damped_matrix(damping), dense.gradient)
         np.testing.assert_allclose(
-            elimination.point_steps(step).ravel(),
+            system.point_steps(step).ravel(),
             full[dense.system_size :],
             rtol=1e-7,
             atol=1e-9 * largest_magnitude(full),
@@ -426,7 +426,7 @@ class TestCheckPointTriangulation:
     def test_rejects_a_small_triangulation_angle(self) -> None:
         scene = make_scene(image_count=8, point_count=40, seed=0, target_spread=1.0)
         observations = scene.observations
-        angles = RayTriangulation.largest_angles(
+        angles = ObservationWorldRays.largest_angles(
             scene.truth.points,
             camera_centers(scene.truth)[observations.image_indices],
             observations.point_indices,
@@ -468,7 +468,7 @@ class TestCheckPointTriangulation:
     def test_linear_triangulation_is_exact(self, scene: Scene) -> None:
         observations = scene.observations
         state = BundleState.from_reconstruction(scene.truth)
-        rays = RayTriangulation.unproject(
+        rays = ObservationWorldRays.unproject(
             state, observations.image_indices, observations.pixels
         )
         points, is_determined = rays.midpoints(
@@ -479,7 +479,7 @@ class TestCheckPointTriangulation:
 
     def test_parallel_rays_are_undetermined(self) -> None:
         directions = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
-        rays = RayTriangulation(
+        rays = ObservationWorldRays(
             origins=np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 0.0]]),
             directions=directions,
             is_valid=np.array([True, True, False]),
@@ -488,7 +488,7 @@ class TestCheckPointTriangulation:
         assert not np.any(is_determined)
 
     def test_largest_angles(self) -> None:
-        angles = RayTriangulation.largest_angles(
+        angles = ObservationWorldRays.largest_angles(
             np.zeros((2, 3)),
             np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 1.0, 0.0], [1, 0, 0]]),
             np.array([0, 0, 0, 1]),

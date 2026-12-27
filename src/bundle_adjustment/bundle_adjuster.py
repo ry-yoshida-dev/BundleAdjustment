@@ -29,14 +29,14 @@ from .solver import (
     CameraPriorTerms,
     CheckPointCovariance,
     ConstrainedScene,
-    CovarianceEstimation,
+    CovarianceBlocks,
     GaugeFreedom,
+    ObservationWorldRays,
     OrientationPriorTerms,
     ParameterLayout,
-    PointElimination,
     PointPriorTerms,
     ProblemContext,
-    RayTriangulation,
+    ReducedCameraSystem,
     ScaleBarTerms,
     SchurSolver,
 )
@@ -287,12 +287,12 @@ class BundleAdjuster:
                 reason = TerminationReason.GRADIENT_TOLERANCE
                 break
             iteration += 1
-            elimination = PointElimination.damped(equations, damping)
-            camera_step = solver.solve(elimination)
+            system = ReducedCameraSystem.damped(equations, damping)
+            camera_step = solver.solve(system)
             candidate = None
             point_steps: FloatArray = np.zeros((0, 3), dtype=np.float64)
             if camera_step is not None:
-                point_steps = elimination.point_steps(camera_step)
+                point_steps = system.point_steps(camera_step)
                 step_norm = math.hypot(
                     float(np.linalg.norm(camera_step)),
                     float(np.linalg.norm(point_steps)),
@@ -508,7 +508,7 @@ class BundleAdjuster:
             context, state, start.is_valid & ~scene.is_excluded, start, every_row
         )
         structure = problem.structure
-        estimation = CovarianceEstimation.compute(
+        covariance_blocks = CovarianceBlocks.compute(
             problem.equations,
             GaugeFreedom.create(
                 state,
@@ -525,7 +525,7 @@ class BundleAdjuster:
             rank = (
                 layout.camera_unknown_count
                 + 3 * structure.point_count
-                - estimation.rank_deficiency
+                - covariance_blocks.rank_deficiency
             )
             camera_prior_norms = problem.prior_evaluation.camera_centers.squared_norms
             orientation_norms = problem.prior_evaluation.orientations.squared_norms
@@ -572,8 +572,8 @@ class BundleAdjuster:
             factor = weighted_sum / redundancy
         point_covariances = np.zeros((reconstruction.point_count, 3, 3))
         point_covariances[layout.free_points] = np.nan
-        point_covariances[structure.points] = estimation.points * factor
-        camera = estimation.camera * factor
+        point_covariances[structure.points] = covariance_blocks.points * factor
+        camera = covariance_blocks.camera * factor
         system_positions = layout.auxiliary_positions[layout.system_point_blocks]
         point_covariances[layout.system_points] = camera[
             system_positions[:, :, np.newaxis], system_positions[:, np.newaxis, :]
@@ -608,7 +608,7 @@ class BundleAdjuster:
                     state,
                     scene.is_excluded,
                     is_check_point,
-                    estimation.camera,
+                    covariance_blocks.camera,
                     self.covariance_rank_tolerance,
                 )
                 point_covariances[check_points.points] = (
@@ -660,7 +660,7 @@ class BundleAdjuster:
                 )
             ),
             variance_factor=factor,
-            gauge_dimension=estimation.gauge_dimension,
+            gauge_dimension=covariance_blocks.gauge_dimension,
         )
 
     def _context(
@@ -883,7 +883,9 @@ class BundleAdjuster:
         keys = key_of_point[subset.point_indices]
         origin = self._world_origin(reconstruction, None)
         state = BundleState.from_reconstruction(reconstruction, origin=origin)
-        rays = RayTriangulation.unproject(state, subset.image_indices, subset.pixels)
+        rays = ObservationWorldRays.unproject(
+            state, subset.image_indices, subset.pixels
+        )
         seeds, is_seeded = rays.midpoints(keys, count)
         points = np.array(reconstruction.points)
         points[check_points[is_seeded]] = seeds[is_seeded] + origin
@@ -914,7 +916,7 @@ class BundleAdjuster:
         largest_errors = np.zeros(count, dtype=np.float64)
         np.maximum.at(largest_errors, keys[used], errors)
         refined = result.reconstruction
-        angles = RayTriangulation.largest_angles(
+        angles = ObservationWorldRays.largest_angles(
             refined.points[check_points] - origin,
             state.centers[subset.image_indices[used]],
             keys[used],

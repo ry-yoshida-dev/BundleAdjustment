@@ -299,7 +299,7 @@ class PriorRowEquations:
         Add the rows' normal matrix to the upper blocks of a dense system in place.
 
         Diagonal blocks are added whole and the other blocks above the diagonal,
-        as ``PointElimination.write_upper`` writes the system: pose blocks come
+        as ``ReducedCameraSystem.write_upper`` writes the system: pose blocks come
         before the auxiliary blocks.
 
         Parameters

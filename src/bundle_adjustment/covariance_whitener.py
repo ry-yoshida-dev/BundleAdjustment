@@ -8,7 +8,7 @@ _SYMMETRY_TOLERANCE = 1e-10
 """Largest asymmetry of a covariance relative to its largest entry."""
 
 
-class CovarianceMatrices:
+class CovarianceWhitener:
     """Validation and whitening of stacks of covariance matrices of measurements."""
 
     @staticmethod

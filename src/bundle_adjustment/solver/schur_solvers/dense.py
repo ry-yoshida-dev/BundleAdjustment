@@ -7,7 +7,7 @@ import numpy as np
 from array_type import FloatArray
 from scipy.linalg.lapack import dpotrf, dpotrs
 
-from ..point_elimination import PointElimination
+from ..reduced_camera_system import ReducedCameraSystem
 from ..schur_solver import SchurSolver
 
 type Matrix = np.ndarray[tuple[int, int], np.dtype[np.float64]]
@@ -36,11 +36,11 @@ class DenseSchurSolver(SchurSolver):
         return cls(buffer=np.zeros((size, size), dtype=np.float64))
 
     @override
-    def solve(self, elimination: PointElimination) -> FloatArray | None:
-        right_side = elimination.reduced_gradient()
-        if elimination.size == 0:
+    def solve(self, system: ReducedCameraSystem) -> FloatArray | None:
+        right_side = system.reduced_gradient()
+        if system.size == 0:
             return right_side
-        elimination.write_upper(self.buffer)
+        system.write_upper(self.buffer)
         # The upper triangle of the C-ordered buffer is the lower one of its
         # Fortran-ordered transpose, which LAPACK factorizes without a copy.
         factor, info = dpotrf(

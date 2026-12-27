@@ -25,9 +25,9 @@ dependencies = [
     "numpy>=2.2",
     "scipy>=1.14",
     "array-type>=0.1.0",
-    "rotation>=0.1.0",
+    "rotation>=0.4.0",
     "handedness-rotation>=0.1.1",
-    "camera-parameter>=0.3.2",
+    "camera-parameter>=0.4.0",
 ]
 
 [project.urls]

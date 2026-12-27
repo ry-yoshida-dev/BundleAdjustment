@@ -4,19 +4,19 @@ from abc import ABC, abstractmethod
 
 from array_type import FloatArray
 
-from .point_elimination import PointElimination
+from .reduced_camera_system import ReducedCameraSystem
 
 
 class SchurSolver(ABC):
     """Solver of the reduced camera system ``S Δc = r`` left by eliminating the points."""
 
     @abstractmethod
-    def solve(self, elimination: PointElimination) -> FloatArray | None:
+    def solve(self, system: ReducedCameraSystem) -> FloatArray | None:
         """
         Return the camera step Δc, or None if S is not positive definite.
 
         Parameters
         ----------
-        elimination : PointElimination
+        system : ReducedCameraSystem
             Damped system with the points eliminated.
         """

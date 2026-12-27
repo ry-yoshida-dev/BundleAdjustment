@@ -16,7 +16,7 @@ from bundle_adjustment import (
     ParameterMask,
     RobustLoss,
 )
-from bundle_adjustment.solver import PointElimination
+from bundle_adjustment.solver import ReducedCameraSystem
 
 from .conftest import Scene, largest_magnitude, make_scene, perturbed
 from .dense_reference import DenseProblem, dense_problem
@@ -80,24 +80,24 @@ def _three_camera_problem(
 
 
 @pytest.mark.parametrize("loss", LOSSES, ids=[type(loss).__name__ for loss in LOSSES])
-class TestPointElimination:
+class TestReducedCameraSystem:
     def test_reduced_system_matches_dense_elimination(self, loss: RobustLoss) -> None:
         """The blockwise Schur complement equals the dense one to rounding."""
         dense = _three_camera_problem(loss)
         expected, expected_right = dense.schur_complement(1e-3)
-        elimination = PointElimination.damped(dense.problem.equations, 1e-3)
+        system = ReducedCameraSystem.damped(dense.problem.equations, 1e-3)
         upper = np.zeros_like(expected)
-        elimination.write_upper(upper)
+        system.write_upper(upper)
         formed = np.triu(upper) + np.triu(upper, 1).T
         assert _relative_error(formed, expected) < 1e-12
-        assert _relative_error(elimination.reduced_gradient(), expected_right) < 1e-12
+        assert _relative_error(system.reduced_gradient(), expected_right) < 1e-12
 
     def test_implicit_product_matches(self, loss: RobustLoss) -> None:
         dense = _three_camera_problem(loss)
         expected, _ = dense.schur_complement(1e-2)
-        elimination = PointElimination.damped(dense.problem.equations, 1e-2)
+        system = ReducedCameraSystem.damped(dense.problem.equations, 1e-2)
         vector = np.random.default_rng(0).standard_normal(dense.system_size)
-        assert _relative_error(elimination.multiply(vector), expected @ vector) < 1e-12
+        assert _relative_error(system.multiply(vector), expected @ vector) < 1e-12
 
     def test_diagonal_blocks(self, loss: RobustLoss) -> None:
         """Blocks of S and of the damped U match their dense counterparts."""
@@ -105,11 +105,11 @@ class TestPointElimination:
         schur, _ = dense.schur_complement(1e-3)
         size = dense.system_size
         camera = dense.damped_matrix(1e-3)[:size, :size]
-        elimination = PointElimination.damped(dense.problem.equations, 1e-3)
+        system = ReducedCameraSystem.damped(dense.problem.equations, 1e-3)
         groups = dense.problem.structure.groups
         for is_schur, reference in ((True, schur), (False, camera)):
             for group, blocks in zip(
-                groups, elimination.diagonal_blocks(is_schur), strict=True
+                groups, system.diagonal_blocks(is_schur), strict=True
             ):
                 for index in range(group.block_count):
                     positions = cast(IntegerArray, group.positions[index])
@@ -124,10 +124,10 @@ class TestPointElimination:
         dense = _three_camera_problem(loss)
         size = dense.system_size
         full = np.linalg.solve(dense.damped_matrix(1e-3), dense.gradient)
-        elimination = PointElimination.damped(dense.problem.equations, 1e-3)
+        system = ReducedCameraSystem.damped(dense.problem.equations, 1e-3)
         schur, right_side = dense.schur_complement(1e-3)
         camera_step = np.linalg.solve(schur, right_side)
-        points = elimination.point_steps(camera_step).ravel()
+        points = system.point_steps(camera_step).ravel()
         assert _relative_error(camera_step, full[:size]) < 1e-9
         assert _relative_error(points, full[size:]) < 1e-9
 
@@ -191,8 +191,8 @@ def test_chunks_do_not_change_the_system() -> None:
     loss = CauchyLoss(scale=2.0)
     default = _three_camera_problem(loss)
     chunked = _three_camera_problem(loss, chunk_entries=200)
-    first = PointElimination.damped(default.problem.equations, 1e-3)
-    second = PointElimination.damped(chunked.problem.equations, 1e-3)
+    first = ReducedCameraSystem.damped(default.problem.equations, 1e-3)
+    second = ReducedCameraSystem.damped(chunked.problem.equations, 1e-3)
     size = default.system_size
     upper, chunked_upper = np.zeros((size, size)), np.zeros((size, size))
     first.write_upper(upper)

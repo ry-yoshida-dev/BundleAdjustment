@@ -8,7 +8,7 @@ from array_type import FloatArray
 from ..preconditioner import Preconditioner
 from .batched import apply, transposed
 from .block_group import BlockGroup
-from .point_elimination import PointElimination
+from .reduced_camera_system import ReducedCameraSystem
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ class BlockDiagonalPreconditioner:
 
     @classmethod
     def create(
-        cls, kind: Preconditioner, elimination: PointElimination
+        cls, kind: Preconditioner, system: ReducedCameraSystem
     ) -> BlockDiagonalPreconditioner | None:
         """
         Invert the blocks ``kind`` selects, or return None if one is not positive definite.
@@ -38,17 +38,17 @@ class BlockDiagonalPreconditioner:
         ----------
         kind : Preconditioner
             Which matrix the blocks come from.
-        elimination : PointElimination
+        system : ReducedCameraSystem
             Damped system with the points eliminated.
         """
         inverses: list[FloatArray] = []
-        for blocks in elimination.diagonal_blocks(kind.is_schur_complement_block):
+        for blocks in system.diagonal_blocks(kind.is_schur_complement_block):
             values, vectors = np.linalg.eigh(blocks)
             if np.any(values <= 0.0):
                 return None
             inverses.append((vectors / values[:, np.newaxis, :]) @ transposed(vectors))
         return cls(
-            groups=elimination.equations.structure.groups,
+            groups=system.equations.structure.groups,
             inverse_blocks=tuple(inverses),
         )
 

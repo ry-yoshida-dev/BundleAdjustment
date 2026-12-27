@@ -27,16 +27,16 @@ Internals of `BundleAdjuster`: the sparsity of the problem analysed once per adj
 | [constrained_scene.py](constrained_scene.py) | `ConstrainedScene`: scene, mask, and excluded observations after applying the control point roles |
 | [orientation_prior_terms.py](orientation_prior_terms.py) | `OrientationPriorTerms`: camera orientation priors evaluated and linearized with the inverse left Jacobian of SO(3) |
 | [scale_bar_terms.py](scale_bar_terms.py) | `ScaleBarTerms`: scale bars evaluated and linearized on the system points of their endpoints |
-| [ray_triangulation.py](ray_triangulation.py) | `RayTriangulation`: world rays of observed pixels, their linear triangulation, and triangulation angles |
+| [observation_world_rays.py](observation_world_rays.py) | `ObservationWorldRays`: world rays of observed pixels, their linear triangulation, and triangulation angles |
 | [residual_evaluation.py](residual_evaluation.py) | `ResidualEvaluation`: whitened residuals and robust costs of priors of any dimension |
 | [prior_evaluation.py](prior_evaluation.py) | `PriorEvaluation`: evaluation of all priors at one state |
 | [active_problem.py](active_problem.py) | `ActiveProblem`: active observations with their structure and normal equations |
 | [normal_equations.py](normal_equations.py) | `NormalEquations`: camera blocks, point blocks, couplings, gradients, and the linear model |
-| [point_elimination.py](point_elimination.py) | `PointElimination`: the damped Schur complement, formed, applied, or as diagonal blocks |
+| [reduced_camera_system.py](reduced_camera_system.py) | `ReducedCameraSystem`: the damped Schur complement, formed, applied, or as diagonal blocks |
 | [schur_solver.py](schur_solver.py) | `SchurSolver`: solver of the reduced camera system |
 | [schur_solvers/](schur_solvers/README.md) | Dense Cholesky and preconditioned conjugate gradient solvers |
 | [block_diagonal_preconditioner.py](block_diagonal_preconditioner.py) | `BlockDiagonalPreconditioner`: inverted diagonal blocks of the reduced system or of U |
 | [gauge_freedom.py](gauge_freedom.py) | `GaugeFreedom`: similarity directions that the fixed parameters and the priors leave free |
-| [covariance_estimation.py](covariance_estimation.py) | `CovarianceEstimation`: scaled, gauge-aware inversion of the normal matrix |
+| [covariance_blocks.py](covariance_blocks.py) | `CovarianceBlocks`: scaled, gauge-aware inversion of the normal matrix |
 | [check_point_covariance.py](check_point_covariance.py) | `CheckPointCovariance`: predicted covariances of check points from their observations and the camera covariance |
 | [batched.py](batched.py) | Typed products over stacks of small matrices |

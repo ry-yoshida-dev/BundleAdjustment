@@ -8,7 +8,7 @@ from array_type import FloatArray
 
 from ...preconditioner import Preconditioner
 from ..block_diagonal_preconditioner import BlockDiagonalPreconditioner
-from ..point_elimination import PointElimination
+from ..reduced_camera_system import ReducedCameraSystem
 from ..schur_solver import SchurSolver
 
 
@@ -39,14 +39,12 @@ class IterativeSchurSolver(SchurSolver):
     max_iterations: int
 
     @override
-    def solve(self, elimination: PointElimination) -> FloatArray | None:
-        right_side = elimination.reduced_gradient()
+    def solve(self, system: ReducedCameraSystem) -> FloatArray | None:
+        right_side = system.reduced_gradient()
         solution = np.zeros_like(right_side)
         if not np.any(right_side):
             return solution
-        preconditioner = BlockDiagonalPreconditioner.create(
-            self.preconditioner, elimination
-        )
+        preconditioner = BlockDiagonalPreconditioner.create(self.preconditioner, system)
         if preconditioner is None:
             return None
         residual = np.array(right_side)
@@ -55,7 +53,7 @@ class IterativeSchurSolver(SchurSolver):
         product_norm = float(residual @ preconditioned)
         model = 0.0
         for iteration in range(1, self.max_iterations + 1):
-            image = elimination.multiply(direction)
+            image = system.multiply(direction)
             curvature = float(direction @ image)
             if curvature <= 0.0:
                 return None if iteration == 1 else solution

@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 from array_type import FloatArray
 
-from .covariance_matrices import CovarianceMatrices
+from .covariance_whitener import CovarianceWhitener
 
 
 def _identity() -> FloatArray:
@@ -53,7 +53,7 @@ class PositionMeasurements:
         if not np.all(np.isfinite(positions)):
             raise ValueError("Invalid positions: must be finite.")
         positions.setflags(write=False)
-        covariances = CovarianceMatrices.validated(
+        covariances = CovarianceWhitener.validated(
             self.covariances, len(positions), 3, "position covariances"
         )
         object.__setattr__(self, "positions", positions)
@@ -130,4 +130,4 @@ class PositionMeasurements:
 
         ``L @ (estimate − measurement)`` has the identity covariance.
         """
-        return CovarianceMatrices.whitening(self.covariances)
+        return CovarianceWhitener.whitening(self.covariances)

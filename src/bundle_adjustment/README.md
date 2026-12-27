@@ -10,7 +10,7 @@ Bundle adjustment of cameras of any camera model: the scene, its observations an
 |---|---|
 | [reconstruction.py](reconstruction.py) | `Reconstruction`: shared intrinsics, per-image poses, and points, moved by a similarity with `transformed` |
 | [observations.py](observations.py) | `Observations`: observed pixels of points in images, with pixel covariances |
-| [covariance_matrices.py](covariance_matrices.py) | `CovarianceMatrices`: validation and whitening of measurement covariances |
+| [covariance_whitener.py](covariance_whitener.py) | `CovarianceWhitener`: validation and whitening of measurement covariances |
 | [priors.py](priors.py) | `Priors`: external measurements that the adjustment fits besides the pixels |
 | [camera_center_priors.py](camera_center_priors.py) | `CameraCenterPriors`: measured camera centers with a fixed or estimated lever arm per sensor and a bias per flight |
 | [control_points.py](control_points.py) | `ControlPoints`: points with measured positions and their roles |

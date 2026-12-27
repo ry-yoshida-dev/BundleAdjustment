@@ -13,7 +13,7 @@ _CONDITION_TOLERANCE = 1e-12
 
 
 @dataclass(frozen=True)
-class RayTriangulation:
+class ObservationWorldRays:
     """
     World rays of observations through the cameras of a state.
 
@@ -34,7 +34,7 @@ class RayTriangulation:
     @classmethod
     def unproject(
         cls, state: BundleState, images: IntegerArray, pixels: FloatArray
-    ) -> RayTriangulation:
+    ) -> ObservationWorldRays:
         """
         Return the world rays of pixels observed by images.
 
