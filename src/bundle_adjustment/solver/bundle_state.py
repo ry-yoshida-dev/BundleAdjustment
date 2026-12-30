@@ -26,7 +26,7 @@ class BundleState:
     """
     Parameters of a reconstruction as arrays, as the solver updates them.
 
-    Camera centers and points are relative to a world origin, such as the mean of
+    Camera centers and points are relative to a world origin, such as the median of
     the measured positions, so that the solver's relative tolerances and the
     gauge analysis behave the same for projected coordinates with offsets of
     millions of metres as for local ones. Rotations, intrinsics, and the lever arms

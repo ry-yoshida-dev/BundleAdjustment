@@ -11,6 +11,7 @@ from bundle_adjustment import (
     AdjustmentResult,
     BundleAdjuster,
     CameraCenterPriors,
+    CauchyLoss,
     ControlPointRole,
     ControlPoints,
     ParameterMask,
@@ -96,6 +97,30 @@ def test_projected_coordinates_converge_exactly(is_prior_used: bool) -> None:
         camera_centers(refined) - PROJECTED_OFFSET,
         camera_centers(truth) - PROJECTED_OFFSET,
         atol=1e-5,
+    )
+
+
+def test_null_fix_does_not_stop_the_solver_early() -> None:
+    """The origin stays at the scene, although one position 4000 km away was measured."""
+    aerial = make_aerial_scene(0)
+    truth = transformed(aerial.truth, np.zeros(3), 1.0, PROJECTED_OFFSET)
+    mask = ParameterMask.create(truth, fixed_intrinsics=[0])
+    start = perturbed(Scene(truth, aerial.observations, mask), seed=3, scale=0.3)
+    positions = camera_centers(truth)
+    positions[0] = 0.0
+    priors = Priors(
+        camera_centers=CameraCenterPriors(
+            image_indices=np.arange(truth.image_count),
+            measurements=PositionMeasurements.isotropic(positions, 0.03),
+            loss=CauchyLoss(scale=1.0),
+        )
+    )
+    result = BundleAdjuster().adjust(start, aerial.observations, mask, priors)
+    assert result.termination_reason.is_converged
+    np.testing.assert_allclose(
+        camera_centers(result.reconstruction) - PROJECTED_OFFSET,
+        camera_centers(truth) - PROJECTED_OFFSET,
+        atol=1e-6,
     )
 
 

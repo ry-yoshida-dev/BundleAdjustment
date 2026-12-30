@@ -846,9 +846,10 @@ class BundleAdjuster:
         """
         Return the origin the solver measures positions from.
 
-        It is the mean of the measured positions, where the adjusted scene ends up,
-        or without priors the mean of the camera centers, so that projected
-        coordinates with large offsets converge like local ones.
+        It is the median of the measured positions, where the adjusted scene ends
+        up, or without priors the median of the camera centers, so that projected
+        coordinates with large offsets converge like local ones. A mean would be
+        dragged away from the scene by one wrong measurement, such as a null fix.
         """
         measured: list[FloatArray] = [np.zeros((0, 3), dtype=np.float64)]
         if priors is not None and priors.camera_centers is not None:
@@ -860,8 +861,8 @@ class BundleAdjuster:
             positions = np.stack(
                 [extrinsic.camera_center for extrinsic in reconstruction.extrinsics]
             )
-        mean: FloatArray = np.mean(positions, axis=0)
-        return mean
+        median: FloatArray = np.median(positions, axis=0)
+        return median
 
     @staticmethod
     def _determinable_scale_bars[S: SingleRotation](
