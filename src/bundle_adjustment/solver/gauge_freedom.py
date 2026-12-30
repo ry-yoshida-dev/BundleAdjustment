@@ -40,7 +40,9 @@ class GaugeFreedom:
     degeneracy, such as optical axes that meet, only to the accuracy of the
     adjustment. Fixed points
     constrain the gauge only through active observations, so unobserved ones are
-    left out. Every constraint is one row of a matrix with seven columns, whose
+    left out, and so do fixed poses and the priors of images without active
+    observations: such an image does not hold the scene, so the scene moves
+    without it. Every constraint is one row of a matrix with seven columns, whose
     thin singular value decomposition costs time linear in the number of rows and
     memory independent of it.
 
@@ -94,6 +96,7 @@ class GaugeFreedom:
         """
         points = structure.points
         pose_generators = cls._pose_generators(state)
+        pose_generators[cls._is_detached(layout, structure)] = 0.0
         point_generators = cls._point_generators(state.points)
         auxiliary_count = layout.parameter_auxiliary_count
         width = layout.gauge_width
@@ -168,6 +171,24 @@ class GaugeFreedom:
     def dimension(self) -> int:
         """Return the number d of free directions."""
         return last_axis_length(self.camera_basis)
+
+    @staticmethod
+    def _is_detached(layout: ParameterLayout, structure: ProblemStructure) -> BoolArray:
+        """
+        Return which images stay in place when a similarity moves the scene, (N,).
+
+        They are the images without active observations. One with a free pose and
+        auxiliary parameters moves with the scene, since its priors may tie its
+        pose to a lever arm or bias that a similarity compensates. Without any
+        active observation the scene is the cameras alone, which all move.
+        """
+        is_detached = np.ones(len(layout.pose_free), dtype=np.bool_)
+        if structure.row_count == 0:
+            return ~is_detached
+        is_detached[structure.row_images] = False
+        if layout.parameter_auxiliary_count > 0:
+            is_detached &= ~np.any(layout.pose_free, axis=1)
+        return is_detached
 
     @staticmethod
     def _pose_generators(state: BundleState) -> FloatArray:

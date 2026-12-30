@@ -214,3 +214,54 @@ class TestScaling:
         )
         # The triangulation fixes the other 2999 points, which took 1.3 GB.
         assert peak < 256.0
+
+
+class TestUnobservedImages:
+    """Images without valid observations do not hold the scene."""
+
+    @staticmethod
+    def _without_images(scene: Scene, images: list[int]) -> Observations:
+        observations = scene.observations
+        rows = np.flatnonzero(~np.isin(observations.image_indices, images))
+        return Observations.isotropic(
+            observations.image_indices[rows],
+            observations.point_indices[rows],
+            observations.pixels[rows],
+        )
+
+    def test_fixed_pose_of_an_unobserved_image_leaves_the_gauge(
+        self, scene: Scene
+    ) -> None:
+        """The fixed pose of image 0 constrains nothing once no observation uses it."""
+        observations = self._without_images(scene, [0])
+        mask = ParameterMask.create(
+            scene.truth, fixed_poses=[0], fixed_intrinsic_parameters=FIXED_PARAMETERS
+        )
+        adjuster = BundleAdjuster()
+        assert adjuster.adjust(scene.truth, observations, mask).gauge_dimension == 7
+        covariance = adjuster.covariances(scene.truth, observations, mask)
+        assert covariance.gauge_dimension == 7
+        assert np.all(np.isfinite(covariance.points))
+        assert not np.any(covariance.poses[:1])
+
+    def test_priors_of_unobserved_images_leave_the_gauge(self, scene: Scene) -> None:
+        """Measured centers place only their own images when nothing observes them."""
+        observations = self._without_images(scene, [0, 1, 2])
+        result = BundleAdjuster().adjust(
+            scene.truth,
+            observations,
+            _free_mask(scene),
+            _camera_priors(scene, [0, 1, 2]),
+        )
+        assert result.gauge_dimension == 7
+
+    def test_priors_alone_determine_the_cameras(self, scene: Scene) -> None:
+        """Without any observation the scene is the cameras, which their priors hold."""
+        observations = self._without_images(scene, list(range(8)))
+        result = BundleAdjuster().adjust(
+            scene.truth,
+            observations,
+            _free_mask(scene),
+            _camera_priors(scene, [0, 1, 2]),
+        )
+        assert result.gauge_dimension == 0
