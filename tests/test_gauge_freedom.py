@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 import numpy as np
 import pytest
+from array_type import FloatArray
 from rotation import RotationMatrix
 
 from bundle_adjustment import (
@@ -22,6 +23,7 @@ from bundle_adjustment import (
     Reconstruction,
     TerminationReason,
 )
+from bundle_adjustment.solver import GaugeFreedom
 
 from .conftest import (
     FIXED_DISTORTION,
@@ -333,3 +335,70 @@ class TestUnobservedImages:
             _camera_priors(scene, [0, 1, 2]),
         )
         assert result.gauge_dimension == 0
+
+
+class TestScaleOfTheWorld:
+    """The unit of the world, and points far away, do not change what holds the scene."""
+
+    @pytest.mark.parametrize("scale", [1e-8, 1e7])
+    @pytest.mark.parametrize("is_board", [False, True], ids=["gauge", "board"])
+    def test_covariances_scale_with_the_scene(
+        self, scene: Scene, scale: float, is_board: bool
+    ) -> None:
+        def standard_deviations(truth: Reconstruction[RotationMatrix]) -> FloatArray:
+            mask = (
+                ParameterMask.create(
+                    truth,
+                    fixed_intrinsic_parameters=FIXED_PARAMETERS,
+                    fixed_points=range(truth.point_count),
+                )
+                if is_board
+                else scene.mask
+            )
+            covariance = BundleAdjuster().covariances(truth, scene.observations, mask)
+            assert covariance.gauge_dimension == 0
+            return np.sqrt(np.diagonal(covariance.poses, axis1=1, axis2=2))
+
+        moved = scene.truth.transformed(np.eye(3), scale, np.zeros(3))
+        units = np.array([1.0, 1.0, 1.0, scale, scale, scale])
+        np.testing.assert_allclose(
+            standard_deviations(moved) / units,
+            standard_deviations(scene.truth),
+            rtol=1e-6,
+        )
+
+    @pytest.mark.parametrize("scale", [1e-8, 1e7])
+    def test_free_directions_change_no_projection(
+        self, scene: Scene, scale: float
+    ) -> None:
+        truth = scene.truth.transformed(np.eye(3), scale, np.zeros(3))
+        adjuster = BundleAdjuster()
+        dense = dense_problem(adjuster, truth, scene.observations, _free_mask(scene))
+        gauge = GaugeFreedom.create(
+            dense.state,
+            dense.context.layout,
+            dense.problem.structure,
+            dense.context,
+            adjuster.gauge_rank_tolerance,
+            adjuster.gauge_determined_tolerance,
+        )
+        assert gauge.dimension == 7
+        basis = np.concatenate(
+            [gauge.camera_basis, gauge.point_basis.reshape(-1, gauge.dimension)]
+        )
+        columns = np.linalg.norm(dense.jacobian, axis=0)
+        motions = np.linalg.norm(basis * columns[:, np.newaxis], axis=0)
+        assert largest_magnitude((dense.jacobian @ basis) / motions) < 1e-9
+
+    def test_a_point_far_away_does_not_free_the_scene(self, scene: Scene) -> None:
+        truth = scene.truth
+        points = np.array(truth.points)
+        points[0] = [1e9, 3e8, 1e8]
+        far = Reconstruction(
+            intrinsics=truth.intrinsics,
+            extrinsics=truth.extrinsics,
+            intrinsic_indices=truth.intrinsic_indices,
+            points=points,
+        )
+        covariance = BundleAdjuster().covariances(far, scene.observations, scene.mask)
+        assert covariance.gauge_dimension == 0

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from typing import cast
 
 import numpy as np
@@ -37,7 +38,9 @@ class GaugeFreedom:
     and change no prior residual remain free and span the null space of the
     normal matrix that the gauge causes: seven dimensions when nothing constrains
     the scene, none when the gauge is fixed or the priors determine it, such as
-    three camera center priors not on one line with fixed lever arms. With
+    three camera center priors not on one line with fixed lever arms. Lengths
+    count in units of the extent of the scene, so that the unit of the world
+    does not matter. With
     the columns scaled to unit norm, singular values of the constraints below
     a rank tolerance, such as 1e-6, times the largest count as free: a
     converged scene satisfies a
@@ -100,8 +103,18 @@ class GaugeFreedom:
             which the block counts as determined.
         """
         points = structure.points
-        pose_generators = cls._pose_generators(state)
         is_detached = cls._is_detached(layout, structure)
+        observed_points = np.concatenate(
+            [points, structure.fixed_points, layout.system_points]
+        )
+        extent = cls._extent(state.centers[~is_detached], state.points[observed_points])
+        state = replace(
+            state,
+            centers=state.centers / extent,
+            points=state.points / extent,
+            lever_arms=state.lever_arms / extent,
+        )
+        pose_generators = cls._pose_generators(state)
         pose_generators[is_detached] = 0.0
         point_generators = cls._point_generators(state.points)
         auxiliary_count = layout.parameter_auxiliary_count
@@ -135,10 +148,10 @@ class GaugeFreedom:
                 context.scale_bars.gauge_rows(state, point_generators, layout),
             ]
         )
-        generator_norms = np.sqrt(
-            np.sum(pose_generators**2, axis=(0, 1))
-            + np.sum(point_generators**2, axis=(0, 1))
-        )
+        # Each generator moves a typical image or point by about one unit; the
+        # actual motions would let a few points far away hide the constraints.
+        moving_count = np.count_nonzero(~is_detached) + len(observed_points)
+        generator_norms = np.full(SIMILARITY_DIMENSION, math.sqrt(moving_count))
         norms = np.concatenate([generator_norms, auxiliary_norms])
         norms = np.where(norms > 0.0, norms, 1.0)
         null_space = np.eye(width)
@@ -164,6 +177,7 @@ class GaugeFreedom:
         camera_basis = np.zeros((layout.system_size, dimension))
         pose_basis = (pose_generators @ similarity) * layout.pose_free[:, :, np.newaxis]
         pose_basis += followers @ null_space[SIMILARITY_DIMENSION:]
+        pose_basis[:, 3:] *= extent
         camera_basis[: layout.pose_size] = pose_basis[layout.posed_images].reshape(
             layout.pose_size, dimension
         )
@@ -174,9 +188,10 @@ class GaugeFreedom:
         camera_basis[auxiliary_positions[auxiliary_count:].ravel()] = (
             point_generators[layout.system_points] @ similarity
         ).reshape(AUXILIARY_BLOCK_WIDTH * len(layout.system_points), dimension)
+        camera_basis[layout.auxiliary_offset :] *= extent
         return cls(
             camera_basis=camera_basis,
-            point_basis=point_generators[points] @ similarity,
+            point_basis=(point_generators[points] @ similarity) * extent,
             is_auxiliary_determined=is_auxiliary_determined,
         )
 
@@ -184,6 +199,16 @@ class GaugeFreedom:
     def dimension(self) -> int:
         """Return the number d of free directions."""
         return last_axis_length(self.camera_basis)
+
+    @staticmethod
+    def _extent(centers: FloatArray, points: FloatArray) -> float:
+        """Return the typical distance of cameras or points from the origin, one if all lie there."""
+        distances = [
+            float(np.median(np.linalg.norm(positions, axis=1)))
+            for positions in (centers, points)
+            if len(positions) > 0
+        ]
+        return max(distances, default=0.0) or 1.0
 
     @staticmethod
     def _is_detached(layout: ParameterLayout, structure: ProblemStructure) -> BoolArray:
