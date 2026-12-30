@@ -11,7 +11,7 @@ import pytest
 from array_type import FloatArray
 from camera_parameter import DerivativeMethod, SingleExtrinsic
 from handedness_rotation import SingleHandedRotation
-from rotation import Quaternion, RotationMatrix
+from rotation import Quaternion, RotationMatrix, RotationVectors
 
 from bundle_adjustment import (
     BundleAdjuster,
@@ -349,6 +349,59 @@ class TestObservations:
         ).adjust(start, observations, mask)
         assert not np.any(result.is_deactivated)
         assert result.final_cost > 1.0
+
+    @staticmethod
+    def _resection(
+        rotation_vector: list[float], center: list[float]
+    ) -> tuple[Reconstruction[RotationMatrix], Observations, ParameterMask]:
+        """Return a scene whose third camera, turned and moved, is the only free part."""
+        scene = make_scene(image_count=3, point_count=8, seed=0, intrinsic_count=1)
+        truth = scene.truth
+        turn = cast(
+            FloatArray,
+            RotationVectors(value=np.array([rotation_vector])).rotation_matrix[0],
+        )
+        rotation = turn @ truth.extrinsics[2].rotation_matrix
+        translation = -(rotation @ np.array(center))
+        start = Reconstruction(
+            intrinsics=truth.intrinsics,
+            extrinsics=[
+                *truth.extrinsics[:2],
+                SingleExtrinsic.from_matrix(
+                    np.concatenate([rotation, translation[:, np.newaxis]], axis=1),
+                    RotationMatrix,
+                    RIGHT,
+                ),
+            ],
+            intrinsic_indices=truth.intrinsic_indices,
+            points=truth.points,
+        )
+        is_third = np.equal(scene.observations.image_indices, 2)
+        observations = Observations.isotropic(
+            scene.observations.image_indices[is_third],
+            scene.observations.point_indices[is_third],
+            scene.observations.pixels[is_third],
+        )
+        mask = ParameterMask.create(
+            truth, fixed_poses=[0, 1], fixed_intrinsics=[0], fixed_points=range(8)
+        )
+        return start, observations, mask
+
+    def test_step_that_loses_every_observation_is_not_convergence(self) -> None:
+        """A step that turns the camera away from all points does not end the adjustment."""
+        start, observations, mask = self._resection([0.3, 0.2, -2.3], [-0.4, -1.6, 1.4])
+        result = BundleAdjuster().adjust(start, observations, mask)
+        assert np.all(result.is_used)
+        assert result.termination_reason.is_converged
+        assert result.final_cost < 1e-6
+
+    def test_start_without_valid_observations_is_reported(self) -> None:
+        """A camera that looks away from every point is not reported as converged."""
+        start, observations, mask = self._resection([0.0, 3.1, 0.0], [-2.1, -3.7, 4.2])
+        result = BundleAdjuster().adjust(start, observations, mask)
+        assert not np.any(result.is_used)
+        assert result.termination_reason is TerminationReason.NO_VALID_OBSERVATIONS
+        assert not result.termination_reason.is_converged
 
     def test_rejects_mismatched_inputs(self, scene: Scene) -> None:
         observations = Observations.isotropic([99], [0], [[0.0, 0.0]])

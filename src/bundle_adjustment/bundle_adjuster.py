@@ -71,7 +71,8 @@ class BundleAdjuster:
     the undamped linear model.
 
     Termination follows Ceres: the function tolerance stops when a step changes
-    the cost by at most ``function_tolerance · cost``; the parameter tolerance
+    the cost by at most ``function_tolerance · cost``, unless it is rejected and
+    makes observations invalid; the parameter tolerance
     when ``|Δx| ≤ parameter_tolerance · (|x| + parameter_tolerance)``, with x the
     camera centers, camera model parameters, and points; the gradient tolerance
     when the largest gradient component falls to ``gradient_tolerance`` times its
@@ -227,7 +228,9 @@ class BundleAdjuster:
         which end up behind them, and the adjustment stops with
         ``TerminationReason.OBSERVATIONS_DEACTIVATED``.
 
-        Observations that do not project validly at the start are left out.
+        Observations that do not project validly at the start are left out; when
+        none does and no prior moves the scene either, it is returned as it was
+        with ``TerminationReason.NO_VALID_OBSERVATIONS``.
         Observations that a step makes invalid, such as by moving a point behind
         a camera, are handled by ``invalid_observation_policy``. Priors are always
         used; once they determine the similarity of the scene, the mask should not
@@ -284,7 +287,13 @@ class BundleAdjuster:
         while iteration < self.max_iterations:
             equations = problem.equations
             if equations.gradient_max_norm() <= gradient_threshold:
-                reason = TerminationReason.GRADIENT_TOLERANCE
+                reason = (
+                    TerminationReason.NO_VALID_OBSERVATIONS
+                    if iteration == 0
+                    and not np.any(is_initially_used)
+                    and not np.all(scene.is_excluded)
+                    else TerminationReason.GRADIENT_TOLERANCE
+                )
                 break
             iteration += 1
             system = ReducedCameraSystem.damped(equations, damping)
@@ -312,7 +321,8 @@ class BundleAdjuster:
                 )
                 prior_evaluation = context.evaluate_priors(candidate)
                 is_kept = evaluation.is_valid
-                if self.invalid_observation_policy.is_deactivating or np.all(is_kept):
+                is_keeping_all = bool(np.all(is_kept))
+                if self.invalid_observation_policy.is_deactivating or is_keeping_all:
                     current_cost = (
                         problem.evaluation.cost(is_kept)
                         + problem.prior_evaluation.cost()
@@ -347,7 +357,11 @@ class BundleAdjuster:
                         ):
                             reason = TerminationReason.OBSERVATIONS_DEACTIVATED
                             break
-                    if abs(decrease) <= self.function_tolerance * current_cost:
+                    # A rejected step that loses observations tells nothing about
+                    # the cost of all of them.
+                    if (is_accepted or is_keeping_all) and abs(
+                        decrease
+                    ) <= self.function_tolerance * current_cost:
                         reason = TerminationReason.FUNCTION_TOLERANCE
                         break
                     if is_accepted:

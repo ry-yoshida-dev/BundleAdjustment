@@ -31,6 +31,14 @@ class TerminationReason(Enum):
     (``Reconstruction.transformed``).
     """
 
+    NO_VALID_OBSERVATIONS = "no_valid_observations"
+    """
+    No observation projects validly in the input scene, and no prior moves it.
+
+    Typically the cameras look away from their points, such as after mixing up
+    world-to-camera and camera-to-world poses; nothing was adjusted.
+    """
+
     @property
     def is_converged(self) -> bool:
         """Return whether the reason is a convergence criterion."""
