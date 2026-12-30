@@ -12,6 +12,7 @@ from rotation import RotationMatrix
 from bundle_adjustment import (
     BundleAdjuster,
     CameraCenterPriors,
+    CameraOrientationPriors,
     ControlPointRole,
     ControlPoints,
     Observations,
@@ -22,7 +23,14 @@ from bundle_adjustment import (
     TerminationReason,
 )
 
-from .conftest import FIXED_DISTORTION, Scene, camera_centers, make_scene
+from .conftest import (
+    FIXED_DISTORTION,
+    Scene,
+    camera_centers,
+    largest_magnitude,
+    make_scene,
+)
+from .dense_reference import dense_problem
 
 FIXED_PARAMETERS = {0: ["skew"], 1: list(FIXED_DISTORTION)}
 
@@ -254,6 +262,66 @@ class TestUnobservedImages:
             _camera_priors(scene, [0, 1, 2]),
         )
         assert result.gauge_dimension == 7
+
+    @pytest.mark.parametrize(
+        ("observed", "is_biased", "dimension"),
+        [([], False, 10), ([0], False, 7), ([0, 1], False, 4), ([0, 1], True, 7)],
+    )
+    def test_free_poses_of_unobserved_images_follow_the_lever_arm(
+        self, observed: list[int], is_biased: bool, dimension: int
+    ) -> None:
+        """Images 7 and 8 have measured poses, which tie nothing to the observed scene."""
+        scene = make_scene(image_count=9, point_count=40, seed=3)
+        truth = scene.truth
+        observations = self._without_images(scene, [7, 8])
+        images = np.array([*observed, 7, 8], dtype=np.int64)
+        rotations = np.stack([pose.rotation_matrix for pose in truth.extrinsics])
+        lever_arm = np.array([0.1, -0.2, 0.3])
+        centers = CameraCenterPriors(
+            image_indices=images,
+            measurements=PositionMeasurements.isotropic(
+                camera_centers(truth)[images] + lever_arm @ rotations[images], 0.01
+            ),
+            lever_arms=lever_arm,
+            is_lever_arm_estimated=True,
+            bias_indices=np.zeros(len(images), dtype=np.int64) if is_biased else None,
+        )
+        orientations = CameraOrientationPriors.per_axis(
+            [7, 8], rotations[[7, 8]], [0.01, 0.01, 0.01]
+        )
+        mask = _free_mask(scene)
+        adjuster = BundleAdjuster()
+        covariance = adjuster.covariances(
+            truth,
+            observations,
+            mask,
+            priors=Priors(camera_centers=centers, camera_orientations=orientations),
+        )
+        assert covariance.gauge_dimension == dimension
+        dense = dense_problem(
+            adjuster,
+            truth,
+            observations,
+            mask,
+            centers,
+            orientation_priors=orientations,
+        )
+        layout = dense.context.layout
+        columns = np.concatenate(
+            [
+                layout.free_positions,
+                np.ravel(layout.auxiliary_positions),
+                np.arange(dense.system_size, len(dense.jacobian.T)),
+            ]
+        )
+        inverse = np.linalg.pinv(dense.jacobian[:, columns], rcond=1e-10)
+        count = len(layout.free_positions)
+        expected = (inverse @ inverse.T)[:count, :count]
+        np.testing.assert_allclose(
+            covariance.camera_parameters,
+            expected,
+            atol=1e-8 * largest_magnitude(expected),
+        )
 
     def test_priors_alone_determine_the_cameras(self, scene: Scene) -> None:
         """Without any observation the scene is the cameras, which their priors hold."""

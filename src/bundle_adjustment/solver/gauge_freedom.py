@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
-from array_type import BoolArray, FloatArray
+from array_type import BoolArray, FloatArray, IntegerArray
 
-from .batched import last_axis_length
+from .batched import integers, last_axis_length
 from .bundle_state import BundleState
 from .parameter_layout import (
     AUXILIARY_BLOCK_WIDTH,
@@ -15,6 +16,9 @@ from .parameter_layout import (
 )
 from .problem_context import ProblemContext
 from .problem_structure import ProblemStructure
+
+# Relative rounding of the priors of one image, a few well-scaled rows.
+_FOLLOWER_TOLERANCE = 1e-12
 
 
 @dataclass(frozen=True)
@@ -40,11 +44,12 @@ class GaugeFreedom:
     degeneracy, such as optical axes that meet, only to the accuracy of the
     adjustment. Fixed points
     constrain the gauge only through active observations, so unobserved ones are
-    left out, and so do fixed poses and the priors of images without active
-    observations: such an image does not hold the scene, so the scene moves
-    without it. Every constraint is one row of a matrix with seven columns, whose
-    thin singular value decomposition costs time linear in the number of rows and
-    memory independent of it.
+    left out, and so are fixed poses of images without active observations: such an
+    image does not hold the scene, so the scene moves without it. The priors of
+    such an image still tie the auxiliary parameters as far as its free pose cannot
+    follow them. Every constraint is one row of a matrix with seven columns and
+    three per auxiliary block, whose thin singular value decomposition costs time
+    linear in the number of rows and memory independent of it.
 
     Parameters
     ----------
@@ -96,7 +101,8 @@ class GaugeFreedom:
         """
         points = structure.points
         pose_generators = cls._pose_generators(state)
-        pose_generators[cls._is_detached(layout, structure)] = 0.0
+        is_detached = cls._is_detached(layout, structure)
+        pose_generators[is_detached] = 0.0
         point_generators = cls._point_generators(state.points)
         auxiliary_count = layout.parameter_auxiliary_count
         width = layout.gauge_width
@@ -114,10 +120,17 @@ class GaugeFreedom:
                 ].reshape(-1, SIMILARITY_DIMENSION),
             ]
         )
+        center_rows = context.camera_priors.gauge_rows(state, pose_generators, layout)
+        auxiliary_norms = np.linalg.norm(center_rows[:, SIMILARITY_DIMENSION:], axis=0)
+        is_center_kept = np.repeat(~is_detached[context.camera_priors.image_indices], 3)
+        followers, detached_rows = cls._followers(
+            state, layout, context, np.flatnonzero(is_detached), center_rows
+        )
         fixed = np.concatenate(
             [
                 layout.gauge_rows(similarity_rows),
-                context.camera_priors.gauge_rows(state, pose_generators, layout),
+                center_rows[is_center_kept],
+                detached_rows,
                 context.orientation_priors.gauge_rows(state, pose_generators, layout),
                 context.scale_bars.gauge_rows(state, point_generators, layout),
             ]
@@ -126,7 +139,6 @@ class GaugeFreedom:
             np.sum(pose_generators**2, axis=(0, 1))
             + np.sum(point_generators**2, axis=(0, 1))
         )
-        auxiliary_norms = np.sqrt(np.sum(fixed[:, SIMILARITY_DIMENSION:] ** 2, axis=0))
         norms = np.concatenate([generator_norms, auxiliary_norms])
         norms = np.where(norms > 0.0, norms, 1.0)
         null_space = np.eye(width)
@@ -151,6 +163,7 @@ class GaugeFreedom:
         similarity = null_space[:SIMILARITY_DIMENSION]
         camera_basis = np.zeros((layout.system_size, dimension))
         pose_basis = (pose_generators @ similarity) * layout.pose_free[:, :, np.newaxis]
+        pose_basis += followers @ null_space[SIMILARITY_DIMENSION:]
         camera_basis[: layout.pose_size] = pose_basis[layout.posed_images].reshape(
             layout.pose_size, dimension
         )
@@ -177,18 +190,68 @@ class GaugeFreedom:
         """
         Return which images stay in place when a similarity moves the scene, (N,).
 
-        They are the images without active observations. One with a free pose and
-        auxiliary parameters moves with the scene, since its priors may tie its
-        pose to a lever arm or bias that a similarity compensates. Without any
-        active observation the scene is the cameras alone, which all move.
+        They are the images without active observations. Without any active
+        observation the scene is the cameras alone, which all move.
         """
         is_detached = np.ones(len(layout.pose_free), dtype=np.bool_)
         if structure.row_count == 0:
             return ~is_detached
         is_detached[structure.row_images] = False
-        if layout.parameter_auxiliary_count > 0:
-            is_detached &= ~np.any(layout.pose_free, axis=1)
         return is_detached
+
+    @staticmethod
+    def _followers(
+        state: BundleState,
+        layout: ParameterLayout,
+        context: ProblemContext,
+        detached: IntegerArray,
+        center_rows: FloatArray,
+    ) -> tuple[FloatArray, FloatArray]:
+        """
+        Return how the poses of detached images follow the auxiliary parameters.
+
+        The priors of such an image bind its pose to its lever arms and biases
+        alone. With A their Jacobian by the free pose parameters and B by the
+        auxiliary ones, ``A x + B a = 0`` has the pose motion ``x = −A⁺ B a``
+        and leaves ``(I − A A⁺) B a = 0`` for the auxiliary parameters, in
+        place of the rows of the image in ``center_rows``.
+
+        Returns
+        -------
+        tuple[FloatArray, FloatArray]
+            Pose motion by auxiliary parameter, zero for other images, with shape
+            (N, 6, 3 · A_p), and the gauge rows left, (R, 7 + 3 · A_p).
+        """
+        auxiliary_width = layout.gauge_width - SIMILARITY_DIMENSION
+        followers = np.zeros(
+            (len(layout.pose_free), POSE_PARAMETER_COUNT, auxiliary_width)
+        )
+        centers, orientations = context.camera_priors, context.orientation_priors
+        images = np.intersect1d(detached, centers.image_indices)
+        left_rows: list[FloatArray] = [np.zeros((0, layout.gauge_width))]
+        if auxiliary_width == 0:
+            return followers, left_rows[0]
+        center_jacobians = centers.pose_jacobians(state)
+        orientation_jacobians = orientations.pose_jacobians(state)
+        for image in integers(images):
+            rows = np.flatnonzero(np.equal(centers.image_indices, image))
+            positions = (3 * rows[:, np.newaxis] + np.arange(3)).ravel()
+            own = np.equal(orientations.image_indices, image)
+            jacobian = np.reshape(
+                np.concatenate([center_jacobians[rows], orientation_jacobians[own]]),
+                (-1, POSE_PARAMETER_COUNT),
+            )
+            is_free = cast(BoolArray, layout.pose_free[image])
+            jacobian = np.where(is_free, jacobian, 0.0)
+            auxiliary = np.zeros((len(jacobian), auxiliary_width))
+            auxiliary[: len(positions)] = center_rows[positions, SIMILARITY_DIMENSION:]
+            motion = -np.linalg.pinv(jacobian, rcond=_FOLLOWER_TOLERANCE) @ auxiliary
+            followers[image] = motion
+            left = np.add(auxiliary, jacobian @ motion)
+            # Rounding alone must not count as a constraint.
+            left[np.abs(left) <= _FOLLOWER_TOLERANCE * np.max(np.abs(auxiliary))] = 0.0
+            left_rows.append(np.pad(left, ((0, 0), (SIMILARITY_DIMENSION, 0))))
+        return followers, np.concatenate(left_rows)
 
     @staticmethod
     def _pose_generators(state: BundleState) -> FloatArray:
