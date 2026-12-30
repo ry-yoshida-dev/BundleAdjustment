@@ -7,7 +7,12 @@ class TerminationReason(Enum):
     """Why bundle adjustment stopped."""
 
     GRADIENT_TOLERANCE = "gradient_tolerance"
-    """The largest gradient component fell below the tolerance times its initial value."""
+    """
+    The largest gradient component fell below the tolerance times its initial value.
+
+    While the function tolerance is positive, the linear model also promises no
+    decrease of the cost beyond it.
+    """
 
     FUNCTION_TOLERANCE = "function_tolerance"
     """A step changed the cost by at most the relative tolerance."""
@@ -19,7 +24,13 @@ class TerminationReason(Enum):
     """The iteration limit was reached before convergence."""
 
     NO_PROGRESS = "no_progress"
-    """The damping grew to its limit without finding a step that reduces the cost."""
+    """
+    No step could be taken although the cost has not converged.
+
+    The damping grew to its limit without finding a step that reduces the cost, or
+    ``InvalidObservationPolicy.REJECT_STEP`` rejected the steps that the linear model
+    promised progress from, and only negligible ones were left.
+    """
 
     OBSERVATIONS_DEACTIVATED = "observations_deactivated"
     """

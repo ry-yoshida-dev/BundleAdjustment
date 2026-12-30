@@ -49,6 +49,8 @@ _DEFAULT_CHECK_POINT_PARAMETERS = CheckPointParameters()
 _MIN_DAMPING = 1e-12
 _MAX_DAMPING = 1e16
 _PLACED_WHITENED_DISTANCE = 1e-6
+# Smallest relative decrease of the cost that counts as progress, whatever the tolerances.
+_MIN_PROGRESS = 1e-6
 
 
 @dataclass(frozen=True)
@@ -77,7 +79,17 @@ class BundleAdjuster:
     camera centers, camera model parameters, and points; the gradient tolerance
     when the largest gradient component falls to ``gradient_tolerance`` times its
     value at the start, the relative test of Ceres 1 (Ceres 2 uses the same
-    default as an absolute bound, which depends on the scale of the cost).
+    default as an absolute bound, which depends on the scale of the cost). The start
+    may be far steeper than the scene elsewhere, such as with a point beside a camera
+    plane, so while ``function_tolerance`` is positive the gradient test also needs a
+    linear model that promises no larger decrease than that tolerance.
+
+    Rejected steps raise the damping, and a heavily damped step is short and
+    changes little wherever it starts, so a test that such a step meets is only
+    believed if it is met again after the damping has returned to
+    ``initial_damping`` without the cost falling in between. If steps failed there
+    because they made observations invalid while the linear model promised
+    progress, the adjustment reports ``TerminationReason.NO_PROGRESS``.
 
     Parameters
     ----------
@@ -90,7 +102,9 @@ class BundleAdjuster:
     parameter_tolerance : float, default 1e-8
         Relative step size at which to stop.
     gradient_tolerance : float, default 1e-10
-        Largest gradient component, relative to its initial value, at which to stop.
+        Largest gradient component, relative to its initial value, at which to stop
+        once the linear model promises no decrease beyond ``function_tolerance``
+        either; zero for ``function_tolerance`` leaves the gradient alone to decide.
     initial_damping : float, default 1e-4
         Starting damping μ, relative to the diagonal of the normal matrix.
     relative_step : float, default 1e-6
@@ -284,9 +298,17 @@ class BundleAdjuster:
         growth = 2.0
         reason = TerminationReason.MAX_ITERATIONS
         iteration = 0
+        # The cost when the damping last returned to its start, the decrease that the
+        # linear model promised there, and whether the steps since
+        # the last accepted one lost observations.
+        restart_cost = math.inf
+        promised = math.inf
+        is_blocked = False
+        progress = max(self.function_tolerance, _MIN_PROGRESS)
         while iteration < self.max_iterations:
             equations = problem.equations
-            if equations.gradient_max_norm() <= gradient_threshold:
+            gradient = equations.gradient_max_norm()
+            if gradient <= gradient_threshold and (iteration == 0 or gradient <= 0.0):
                 reason = (
                     TerminationReason.NO_VALID_OBSERVATIONS
                     if iteration == 0
@@ -296,25 +318,43 @@ class BundleAdjuster:
                 )
                 break
             iteration += 1
+            met: TerminationReason | None = None
+            tested_damping = damping
+            is_accepted = False
             system = ReducedCameraSystem.damped(equations, damping)
             camera_step = solver.solve(system)
             candidate = None
-            point_steps: FloatArray = np.zeros((0, 3), dtype=np.float64)
+            decreases: FloatArray = np.zeros(0, dtype=np.float64)
+            prior_decrease = 0.0
             if camera_step is not None:
                 point_steps = system.point_steps(camera_step)
                 step_norm = math.hypot(
                     float(np.linalg.norm(camera_step)),
                     float(np.linalg.norm(point_steps)),
                 )
-                if step_norm <= self.parameter_tolerance * (
+                decreases = equations.model_decreases(camera_step, point_steps)
+                prior_decrease = equations.prior_model_decrease(
+                    camera_step, point_steps
+                )
+                decrease_bound = float(np.sum(decreases)) + prior_decrease
+                if tested_damping <= self.initial_damping:
+                    promised = decrease_bound
+                is_step_small = step_norm <= self.parameter_tolerance * (
                     state.parameter_norm() + self.parameter_tolerance
+                )
+                if gradient <= gradient_threshold and (
+                    self.function_tolerance <= 0.0
+                    or is_step_small
+                    or decrease_bound <= progress * problem.cost
                 ):
-                    reason = TerminationReason.PARAMETER_TOLERANCE
-                    break
-                full_point_steps = np.zeros_like(state.points)
-                full_point_steps[problem.structure.points] = point_steps
-                candidate = state.stepped(layout, camera_step, full_point_steps)
-            if candidate is not None and camera_step is not None:
+                    met = TerminationReason.GRADIENT_TOLERANCE
+                elif is_step_small:
+                    met = TerminationReason.PARAMETER_TOLERANCE
+                else:
+                    full_point_steps = np.zeros_like(state.points)
+                    full_point_steps[problem.structure.points] = point_steps
+                    candidate = state.stepped(layout, camera_step, full_point_steps)
+            if candidate is not None:
                 structure = problem.structure
                 evaluation = context.evaluate(
                     candidate, structure.rows, structure.intrinsic_rows
@@ -330,11 +370,7 @@ class BundleAdjuster:
                     decrease = current_cost - (
                         evaluation.cost() + prior_evaluation.cost()
                     )
-                    predicted = float(
-                        np.sum(
-                            equations.model_decreases(camera_step, point_steps)[is_kept]
-                        )
-                    ) + equations.prior_model_decrease(camera_step, point_steps)
+                    predicted = float(np.sum(decreases[is_kept])) + prior_decrease
                     is_accepted = (
                         predicted > 0.0 and decrease > self.min_gain_ratio * predicted
                     )
@@ -362,10 +398,28 @@ class BundleAdjuster:
                     if (is_accepted or is_keeping_all) and abs(
                         decrease
                     ) <= self.function_tolerance * current_cost:
-                        reason = TerminationReason.FUNCTION_TOLERANCE
-                        break
-                    if is_accepted:
-                        continue
+                        met = TerminationReason.FUNCTION_TOLERANCE
+                if not (is_accepted or is_keeping_all):
+                    is_blocked = True
+            if met is not None:
+                if tested_damping > self.initial_damping and (
+                    problem.cost < (1.0 - progress) * restart_cost
+                ):
+                    restart_cost = problem.cost
+                    promised = math.inf
+                    is_blocked = False
+                    damping = self.initial_damping
+                    growth = 2.0
+                    continue
+                reason = (
+                    TerminationReason.NO_PROGRESS
+                    if is_blocked and promised > progress * problem.cost
+                    else met
+                )
+                break
+            if is_accepted:
+                is_blocked = False
+                continue
             damping *= growth
             growth *= 2.0
             if damping > _MAX_DAMPING:

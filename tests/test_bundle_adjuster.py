@@ -163,6 +163,22 @@ class TestConvergence:
         assert result.termination_reason is TerminationReason.GRADIENT_TOLERANCE
         assert result.iteration_count > 0
 
+    @pytest.mark.parametrize(("seed", "scale"), [(13, 2.0), (28, 1.5)])
+    def test_steep_start_does_not_end_at_a_high_cost(
+        self, seed: int, scale: float
+    ) -> None:
+        """A gradient far below that of points beside a camera plane is no convergence yet."""
+        scene = make_scene(image_count=4, point_count=15, seed=seed)
+        mask = ParameterMask.fixing_gauge(scene.truth, fixed_intrinsics=[0, 1])
+        start = perturbed(
+            Scene(scene.truth, scene.observations, mask), seed=seed, scale=scale
+        )
+        adjuster = BundleAdjuster()
+        result = adjuster.adjust(start, scene.observations, mask)
+        assert result.termination_reason.is_converged
+        again = adjuster.adjust(result.reconstruction, scene.observations, mask)
+        assert result.final_cost < 1.01 * again.final_cost + 1e-6
+
     def test_default_tolerances_stop_early(self, scene: Scene) -> None:
         """The Ceres-like defaults converge in a few iterations, not at the limit."""
         result = BundleAdjuster().adjust(
@@ -349,6 +365,25 @@ class TestObservations:
         ).adjust(start, observations, mask)
         assert not np.any(result.is_deactivated)
         assert result.final_cost > 1.0
+
+    def test_steps_that_lose_observations_are_no_convergence(self) -> None:
+        """Steps shortened until no observation is lost do not end as converged."""
+        scene = make_scene(image_count=4, point_count=15, seed=39)
+        mask = ParameterMask.fixing_gauge(scene.truth, fixed_intrinsics=[0, 1])
+        start = perturbed(
+            Scene(scene.truth, scene.observations, mask), seed=39, scale=1.0
+        )
+        pixels = scene.observations.pixels.copy()
+        pixels[::7] += 150.0
+        observations = Observations.isotropic(
+            scene.observations.image_indices, scene.observations.point_indices, pixels
+        )
+        result = BundleAdjuster(
+            invalid_observation_policy=InvalidObservationPolicy.REJECT_STEP
+        ).adjust(start, observations, mask)
+        assert result.termination_reason is TerminationReason.NO_PROGRESS
+        freed = BundleAdjuster().adjust(result.reconstruction, observations, mask)
+        assert np.any(freed.is_deactivated)
 
     @staticmethod
     def _resection(
