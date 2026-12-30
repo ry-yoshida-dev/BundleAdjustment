@@ -96,7 +96,14 @@ class Linearization:
             )
             point_derivatives[rows] = jacobians.points
             is_valid[rows] &= jacobians.is_valid
-            parameter_derivatives.append(parameterization.reduce(jacobians.parameters))
+            derivatives = jacobians.parameters
+            turns = evaluation.turns[rows]
+            if np.any(turns):
+                # A turn of a panorama is 2π focal lengths wide.
+                derivatives = np.array(derivatives)
+                fx = model.parameter_names().index("fx")
+                derivatives[:, 0, fx] -= 2.0 * np.pi * turns
+            parameter_derivatives.append(parameterization.reduce(derivatives))
         is_valid &= np.all(np.isfinite(point_derivatives), axis=(1, 2))
         errors = evaluation.errors
         correction = RobustCorrection.compute(errors, loss)

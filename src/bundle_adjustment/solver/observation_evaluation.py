@@ -21,6 +21,10 @@ class ObservationEvaluation:
     differences : FloatArray
         Reprojection errors (projected minus observed pixels), with shape (R, 2),
         zero where invalid.
+    turns : FloatArray
+        Full turns of a panorama taken off each horizontal error, whose projection
+        lies across the image seam from its pixel, with shape (R,); zero for other
+        cameras.
     errors : FloatArray
         Whitened reprojection errors ``L (projected − observed)``, with shape
         (R, 2), zero where invalid.
@@ -32,6 +36,7 @@ class ObservationEvaluation:
 
     camera_points: FloatArray
     differences: FloatArray
+    turns: FloatArray
     errors: FloatArray
     is_valid: BoolArray
     costs: FloatArray
@@ -59,6 +64,7 @@ class ObservationEvaluation:
         return ObservationEvaluation(
             camera_points=self.camera_points[positions],
             differences=self.differences[positions],
+            turns=self.turns[positions],
             errors=self.errors[positions],
             is_valid=self.is_valid[positions],
             costs=self.costs[positions],

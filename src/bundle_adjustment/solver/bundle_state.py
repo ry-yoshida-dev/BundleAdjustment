@@ -5,7 +5,11 @@ from typing import cast
 
 import numpy as np
 from array_type import BoolArray, FloatArray, IntegerArray
-from camera_parameter import CameraModel, SingleExtrinsic
+from camera_parameter import (
+    CameraModel,
+    EquirectangularCameraModel,
+    SingleExtrinsic,
+)
 from rotation import RotationVectors, SingleRotation
 
 from ..observations import Observations
@@ -148,6 +152,9 @@ class BundleState:
         """
         Project some observations and return their whitened errors and robust costs.
 
+        A panorama continues at its opposite side, so its horizontal errors are
+        taken the short way around: pixels on either side of the seam are close.
+
         Parameters
         ----------
         observations : Observations
@@ -177,12 +184,19 @@ class BundleState:
         differences = np.where(
             is_valid[:, np.newaxis], pixels - observations.pixels[rows], 0.0
         )
+        turns = np.zeros(len(rows), dtype=np.float64)
+        for model, positions in zip(self.camera_models, intrinsic_rows, strict=True):
+            if isinstance(model, EquirectangularCameraModel):
+                width = 2.0 * np.pi * float(model.fx)
+                turns[positions] = np.round(differences[positions, 0] / width)
+                differences[positions, 0] -= width * turns[positions]
         errors = apply(whitening[rows], differences)
         squared_norms: FloatArray = np.sum(errors * errors, axis=1)
         costs = np.where(is_valid, loss.costs(squared_norms), 0.0)
         return ObservationEvaluation(
             camera_points=camera_points,
             differences=differences,
+            turns=turns,
             errors=errors,
             is_valid=is_valid,
             costs=costs,
