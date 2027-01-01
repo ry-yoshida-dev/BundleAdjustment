@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-23T14:53:15.636672Z"
+exclude-newer = "2026-12-25T07:07:49.365943Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -149,7 +149,7 @@ dev = [
 
 [[package]]
 name = "camera-parameter"
-version = "0.4.0"
+version = "0.4.1"
 source = { registry = "https://ry-yoshida-dev.github.io/python-index/simple/" }
 dependencies = [
     { name = "array-type" },
@@ -158,9 +158,9 @@ dependencies = [
     { name = "numpy" },
     { name = "rotation" },
 ]
-sdist = { url = "https://github.com/ry-yoshida-dev/CameraParameter/releases/download/v0.4.0/camera_parameter-0.4.0.tar.gz", hash = "sha256:37c6fb21bb58f32d937ea8c81e334debf7e32cb0937e5cfd528004e296436ca5" }
+sdist = { url = "https://github.com/ry-yoshida-dev/CameraParameter/releases/download/v0.4.1/camera_parameter-0.4.1.tar.gz", hash = "sha256:17fa43911be0946a28729eb18df8ad085d278bd13046e464c0afb56e4e8e88c0" }
 wheels = [
-    { url = "https://github.com/ry-yoshida-dev/CameraParameter/releases/download/v0.4.0/camera_parameter-0.4.0-py3-none-any.whl", hash = "sha256:38c0f53bf27db37feeede31e0820ba9bcb7e7dff613d73e7dfbeff6a0421d8ac" },
+    { url = "https://github.com/ry-yoshida-dev/CameraParameter/releases/download/v0.4.1/camera_parameter-0.4.1-py3-none-any.whl", hash = "sha256:9d86083475bbf92cd7d23e4a6a49e60047995be18e54d00cd90a79f41b3b6d70" },
 ]
 
 [[package]]
@@ -186,7 +186,7 @@ wheels = [
 
 [[package]]
 name = "handedness-rotation"
-version = "0.1.1"
+version = "0.1.2"
 source = { registry = "https://ry-yoshida-dev.github.io/python-index/simple/" }
 dependencies = [
     { name = "array-type" },
@@ -196,9 +196,9 @@ dependencies = [
     { name = "scipy" },
     { name = "units" },
 ]
-sdist = { url = "https://github.com/ry-yoshida-dev/HandednessRotation/releases/download/v0.1.1/handedness_rotation-0.1.1.tar.gz", hash = "sha256:f14e893ef20646508fe77398d838dd2349e80d0ef77105847707ceaa590c2c9d" }
+sdist = { url = "https://github.com/ry-yoshida-dev/HandednessRotation/releases/download/v0.1.2/handedness_rotation-0.1.2.tar.gz", hash = "sha256:3d70f55e6c7912e842768880b23c038546b4f4148379474837b49932e9223095" }
 wheels = [
-    { url = "https://github.com/ry-yoshida-dev/HandednessRotation/releases/download/v0.1.1/handedness_rotation-0.1.1-py3-none-any.whl", hash = "sha256:0a57cd3b590eeb498eebbe6c81f0cc5cd1ae8a5ef7640e9eac7cb13ea4f73cd8" },
+    { url = "https://github.com/ry-yoshida-dev/HandednessRotation/releases/download/v0.1.2/handedness_rotation-0.1.2-py3-none-any.whl", hash = "sha256:e9df9a4e3638d0d37ebf9aa3283e5a734345177e1d9957ec344b085b90034cba" },
 ]
 
 [[package]]
